@@ -14,6 +14,7 @@ for key,v in src.items():
     if slot not in('cosmetic','primary','secondary','melee') or v.get('hide'):continue
     if not(v.get('model_player') or v.get('model_player_per_class') or v.get('extra_wearable')):continue
     if v.get('paintkit_proto_def_index'):continue
+    if v['defindex']=='9536':continue  # the war paint tool itself, not a weapon
     base=v.get('realname') or v['name'];d=v['defindex'].split('~')[0]
     cl={str(C.index(c)):(s if s in('primary','secondary','melee') else 1) for c,s in v['used_by_classes'].items() if c in C}
     if slot=='primary':cl.pop('8',None)  # Spy has no primary

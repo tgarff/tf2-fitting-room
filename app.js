@@ -1,5 +1,6 @@
 import { Viewer } from './viewer.js?v=19';
 import { paintList } from './paint.js?v=10';
+import { itemPrice, canPrice, keyScrap, long, brief } from './prices.js?v=24';
 
 const IMG = 'https://tf2content.loadout.tf/materials/';
 const CLASS = ['Scout', 'Soldier', 'Pyro', 'Demoman', 'Heavy', 'Engineer', 'Medic', 'Sniper', 'Spy'];
@@ -19,6 +20,7 @@ const FILTERS = [
   ['yr', 'Year added', () => [...new Set(items.map(g => g.y).filter(Boolean))].sort((a, b) => b - a).map(y => [y, `20${y}`])],
   ['fits', 'Other', () => [[1, 'Works with my outfit']]], ['paint', '', () => [[1, 'Paintable']]], ['styles', '', () => [[1, 'Has styles']]], ['spooky', '', () => [[1, 'Halloween-only']]],
 ];
+let showPrices = store.get('prices', false), rate = store.get('rate', 2.49);
 let filt = {}, spooky = store.get('halloween', false);
 const isSpooky = g => !!g.h; // only items the game restricts to Halloween and full moons
 const allowed = g => spooky || !isSpooky(g);
@@ -121,6 +123,7 @@ function draw() {
     const [g, s] = look(w), h = n < 3 && n === f.held && !g.w;
     return `<button class="slot${h ? ' held' : ''}" data-n="${n}" aria-label="${esc(LABEL[n] + ': ' + g.n + (h ? ', in hand' : '') + (w.l ? ', locked' : ''))}"><span>${w.l ? `<u>${lockIcon(true)}</u>` : ''}<img src="${esc(icon(s))}" alt="" loading="lazy">${PAINTS[w.p] && g.p ? `<i style="background:${css(PAINTS[w.p])}"></i>` : ''}</span><em>${esc(short(g.n))}</em></button>`;
   }).join('');
+  drawTotal();
 }
 let timer;
 function toast(text, act, fn, ms = 5000) {
@@ -129,6 +132,33 @@ function toast(text, act, fn, ms = 5000) {
   if (act) { const b = document.createElement('button'); b.textContent = act; b.onclick = fn; d.append(b); }
   t.append(d); timer = setTimeout(() => { t.innerHTML = ''; }, ms);
 }
+/* ---------- prices ---------- */
+async function priceUp() { // every equipped item, then its paint
+  const key = await keyScrap(), rows = await Promise.all(fit().on.map(async (w, n) => {
+    if (!w || (st.cls === 8 && !n)) return null; const [g, s] = look(w), [item, can] = await Promise.all([itemPrice(g, w), g.p && w.p != null ? canPrice(w.p) : null]);
+    return { n, name: short(g.n), img: icon(s), item, can, paint: g.p && w.p != null ? PAINTS[w.p][0] : '', war: w.wp && g.wp ? `${warName(w) || 'War paint'}, ${WEAR[w.wp.wear]}` : '', link: !item || item.free ? '' : w.wp && g.wp ? 'https://steamcommunity.com/market/listings/440/' + encodeURIComponent(item.name) : `https://backpack.tf/stats/${item.grade || 'Unique'}/${encodeURIComponent(item.grade ? item.name.replace(item.grade + ' ', '') : item.name)}/Tradable/Craftable` };
+  }));
+  const list = rows.filter(Boolean); return { key, list, total: list.reduce((t, x) => t + (x.item?.scrap || 0) + (x.can?.scrap || 0), 0), missing: list.filter(x => !x.item || (x.paint && !x.can)).length };
+}
+let bill = 0;
+async function drawTotal() {
+  const b = $('#total'); b.hidden = !showPrices; if (!showPrices) return; const turn = ++bill; b.classList.add('wait'); if (!b.textContent) b.textContent = 'Pricing...';
+  try { const p = await priceUp(); if (turn !== bill) return; b.textContent = long(p.total, p.key) + (p.missing ? ' +' : ''); b.setAttribute('aria-label', `Loadout price ${b.textContent}. Show details`); } catch { if (turn === bill) b.textContent = 'Prices unavailable'; }
+  if (turn === bill) b.classList.remove('wait');
+}
+async function drawBill() {
+  const v = view, box = () => view === v && $('#bill'); let p; try { p = await priceUp(); } catch { if (box()) box().innerHTML = '<div class="none">Couldn\u2019t load prices.<br><button class="btn" data-reprice>Try again</button></div>'; return; } if (!box()) return;
+  const usd = s => '$' + (s / p.key * rate).toFixed(2), cost = x => x ? x.free ? 'Free' : long(x.scrap, p.key) : 'No price';
+  box().innerHTML = `<div class="sum"><strong>${long(p.total, p.key)}</strong><span>About <b id="usd">${usd(p.total)}</b></span></div>${p.missing ? `<p class="fine">Not counting ${p.missing === 1 ? '1 item' : p.missing + ' items'} with no price.</p>` : ''}
+    ${p.list.map(x => `<div class="line"><img src="${esc(x.img)}" alt=""><div><b>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}</b>${[x.war, x.item?.free ? 'Stock weapon' : '', x.item?.grade ? x.item.grade + ' is the cheapest listed' : '', x.item?.old ? 'Price is over 3 months old' : '', !x.item ? 'Can\u2019t be traded, or nobody lists it' : ''].filter(Boolean).map(t => `<small>${esc(t)}</small>`).join('')}</div><span>${cost(x.item)}</span></div>${x.paint ? `<div class="line sub"><i style="background:${css(PAINTS[fit().on[x.n].p])}"></i><div>${esc(x.paint)}</div><span>${cost(x.can)}</span></div>` : ''}`).join('') || '<p class="none">Nothing equipped yet.</p>'}
+    <label class="rate">Price per key, in dollars<input id="rate" type="number" inputmode="decimal" min="0.1" max="20" step="0.01" value="${rate}"></label><p class="fine">1 key is ${long(p.key, 1e9)} right now. $2.49 is the usual in-game store price, and keys often cost less elsewhere. Prices are what sellers ask, from backpack.tf listings through <a href="https://pricedb.io" target="_blank" rel="noopener">PriceDB</a>.</p>`;
+  $('#rate').oninput = e => { const x = parseFloat(e.target.value); if (x > 0) { rate = x; store.set('rate', x); $('#usd').textContent = usd(p.total); } };
+}
+async function tagPrices(list) {
+  if (!showPrices) return; const key = await keyScrap().catch(() => 0); if (!key) return;
+  list.forEach(g => itemPrice(g).then(p => { const t = document.querySelector(`#results [data-id="${CSS.escape(g.id)}"] .cost`); if (t) t.textContent = p ? p.free ? 'Free' : brief(p.scrap, key) : 'No price'; }, () => {}));
+}
+const priceBox = () => `<label class="check"><input type="checkbox" data-prices ${showPrices ? 'checked' : ''}><span>Show prices<small>On the main screen, item lists and photos</small></span></label>`;
 function openSheet(v) {
   if (!view) { opener = document.activeElement; history.pushState({ sheet: 1 }, ''); }
   view = v; $('#sheet').hidden = false; document.body.classList.add('open'); redraw(true);
@@ -170,7 +200,9 @@ function redraw(top) {
     }
   } else if (v.kind === 'menu') {
     title = 'Options';
-    html = `${kindBox()}${spookyBox()}<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo<small>With a list of what you have on</small></button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
+    html = `<div class="list first"><button data-do="bill">Loadout price<small>What everything you have on would cost</small></button></div>${priceBox()}${kindBox()}${spookyBox()}<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo<small>With a list of what you have on</small></button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
+  } else if (v.kind === 'bill') {
+    title = 'Loadout price'; html = '<div id="bill"><p class="none">Checking prices...</p></div>';
   } else if (v.kind === 'photo') {
     title = 'Photo';
     html = `<div class="chips flush">${[['card', 'With item list'], ['plain', 'Character only'], ['clear', 'No background']].map(([k, l]) => chip(l, v.style === k, `data-shot="${k}"`)).join('')}</div><div class="shot"><img id="shot" alt="Preview of your photo"></div><div class="foot"><button class="btn main" id="save" data-save disabled>Save or share</button></div>`;
@@ -179,9 +211,10 @@ function redraw(top) {
     html = L.length ? `<div class="list">${L.map((s, k) => `<div class="saved"><button data-load="${k}">${esc(s.name)}<small>${esc(s.what)}</small></button><button class="round flat" data-forget="${k}" aria-label="Delete ${esc(s.name)}"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>`).join('')}</div>` : '<p class="none">Nothing saved yet. Dress a class, then choose Save loadout in Options.</p>';
   } else if (v.kind === 'about') {
     title = 'About';
-    html = `<p>Fitting Room is an unofficial, phone-first way to try on Team Fortress 2 items.</p><p>Item data and 3D models load from <a href="https://loadout.tf" target="_blank" rel="noopener">loadout.tf</a>, made by Baldurstod. It also has unusual effects and taunts, which this version doesn't. You can <a href="https://patreon.com/loadout" target="_blank" rel="noopener">support its creator on Patreon</a>.</p><p>Not affiliated with loadout.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.</p>`;
+    html = `<p>Fitting Room is an unofficial, phone-first way to try on Team Fortress 2 items.</p><p>Item data and 3D models load from <a href="https://loadout.tf" target="_blank" rel="noopener">loadout.tf</a>, made by Baldurstod. It also has unusual effects and taunts, which this version doesn't. You can <a href="https://patreon.com/loadout" target="_blank" rel="noopener">support its creator on Patreon</a>.</p><p>Prices come from <a href="https://pricedb.io" target="_blank" rel="noopener">PriceDB</a>, which follows backpack.tf listings.</p><p>Not affiliated with loadout.tf, PriceDB, backpack.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.</p>`;
   }
   $('#sheet-title').textContent = title; worn(); aim(); body.innerHTML = html; if (top) body.scrollTop = 0;
+  if (v.kind === 'bill') drawBill();
   if (v.kind === 'photo') showPhoto(v.style);
   if ($('#wq')) $('#wq').oninput = e => { const q = e.target.value.toLowerCase().trim(); document.querySelectorAll('#wars .item').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(q); }); };
   if (v.kind === 'pick') { results(); $('#q').oninput = e => { v.q = e.target.value; body.scrollTop = 0; results(); }; $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); }; }
@@ -211,8 +244,8 @@ function more() {
   if (view?.kind !== 'pick' || count >= shown.length) return; const f = fit(), n = view.n;
   $('#results').insertAdjacentHTML('beforeend', shown.slice(count, count + 48).map(g => {
     const on = f.on.some(w => w?.id === g.id), hit = n > 2 && !on && f.on.find((w, k) => w && k > 2 && k !== n && clash(byId.get(w.id), g));
-    return `<button class="item" data-id="${esc(g.id)}" aria-pressed="${on}"><img src="${esc(icon(g.st[0]))}" alt="" loading="lazy" width="72" height="72"><span>${esc(short(g.n))}</span>${g.p && !on ? '<b class="tag" title="Can be painted"></b>' : ''}${hit ? `<small>Replaces ${esc(short(byId.get(hit.id).n))}</small>` : ''}</button>`;
-  }).join('')); count += 48;
+    return `<button class="item" data-id="${esc(g.id)}" aria-pressed="${on}"><img src="${esc(icon(g.st[0]))}" alt="" loading="lazy" width="72" height="72"><span>${esc(short(g.n))}</span>${g.p && !on ? '<b class="tag" title="Can be painted"></b>' : ''}${showPrices ? '<em class="cost"></em>' : ''}${hit ? `<small>Replaces ${esc(short(byId.get(hit.id).n))}</small>` : ''}</button>`;
+  }).join('')); tagPrices(shown.slice(count, count + 48)); count += 48;
 }
 const refreshPicks = () => { const top = $('#sheet-body').scrollTop, need = count; results(); while (count < need && count < shown.length) more(); $('#sheet-body').scrollTop = top; };
 
@@ -246,6 +279,7 @@ async function makePhoto(style) {
   const [pics] = await Promise.all([Promise.all([...left, ...right].map(x => picture(x.img))), document.fonts?.load("800 60px Archivo").catch(() => {}), document.fonts?.load("600 30px Archivo").catch(() => {})]);
   backdrop(g, W, stage); g.drawImage(viewer.snap(W, stage, { top: 122, bottom: 34 }), 0, 0);
   g.fillStyle = '#fff'; g.textBaseline = 'alphabetic'; if ('fontStretch' in g) g.fontStretch = 'condensed'; g.font = '800 76px Archivo, sans-serif'; g.fillText(CLASS[st.cls], 44, 98);
+  if (showPrices) try { const p = await priceUp(); g.textAlign = 'right'; g.font = '700 40px Archivo, sans-serif'; g.fillText(long(p.total, p.key) + (p.missing ? ' +' : ''), W - 44, 92); g.textAlign = 'left'; } catch {}
   g.fillStyle = '#fbf4e9'; g.fillRect(0, stage, W, panel);
   [left, right].forEach((col, side) => col.forEach((x, k) => {
     const X = side ? 556 : 36, Y = stage + 22 + k * step, wide = 368, pic = pics[side ? left.length + k : k];
@@ -306,6 +340,7 @@ function random() {
   });
 }
 const act = {
+  bill() { openSheet({ kind: 'bill', from: view }); },
   share, photo() { if (viewer?.player) openSheet({ kind: 'photo', from: view, style: 'card' }); else toast('Wait for the model to load first'); }, random() { closeSheet(); random(); },
   save() { const L = store.get('saved', []), names = fit().on.filter(Boolean).map(w => short(byId.get(w.id).n)); if (!names.length) return toast('Add an item first');
     const n = L.filter(s => s.code.startsWith(KEY[st.cls])).length + 1; L.unshift({ name: `${CLASS[st.cls]} ${n}`, what: names.join(', '), code: code() }); store.set('saved', L); redraw(); toast('Saved on this device'); },
@@ -326,6 +361,7 @@ $('#sheet-body').onclick = e => {
   else if ('reset' in d) { v.q = ''; v.area = ''; filt = {}; allKinds(); redraw(true); }
   else if (d.shot) { b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); showPhoto(d.shot); }
   else if ('save' in d) savePhoto();
+  else if ('reprice' in d) redraw();
   else if ('hwon' in d) { setSpooky(true); refreshPicks(); }
   else if ('filters' in d) openSheet({ kind: 'filter', from: v });
   else if (d.f) { const top = $('#sheet-body').scrollTop, val = isNaN(d.v) ? d.v : +d.v; if (filt[d.f] === val) delete filt[d.f]; else { filt[d.f] = val; if (d.f === 'spooky') setSpooky(true); } redraw(); $('#sheet-body').scrollTop = top; }
@@ -360,7 +396,8 @@ $('#sheet-body').onclick = e => {
   else if (d.forget) { const L = store.get('saved', []), [gone] = L.splice(+d.forget, 1); store.set('saved', L); redraw(); toast(`Deleted ${gone.name}`, 'Undo', () => { const M = store.get('saved', []); M.splice(+d.forget, 0, gone); store.set('saved', M); if (view) redraw(); toast(''); }); }
   else if (d.do) act[d.do]();
 };
-$('#sheet-body').addEventListener('change', e => { if ('hw' in e.target.dataset) { const top = $('#sheet-body').scrollTop; setSpooky(e.target.checked); redraw(); $('#sheet-body').scrollTop = top; $('[data-hw]')?.focus({ preventScroll: true }); } });
+$('#total').onclick = () => openSheet({ kind: 'bill' });
+$('#sheet-body').addEventListener('change', e => { if ('prices' in e.target.dataset) { showPrices = e.target.checked; store.set('prices', showPrices); drawTotal(); } if ('hw' in e.target.dataset) { const top = $('#sheet-body').scrollTop; setSpooky(e.target.checked); redraw(); $('#sheet-body').scrollTop = top; $('[data-hw]')?.focus({ preventScroll: true }); } });
 addEventListener('popstate', () => { if (view) closeSheet(true); });
 addEventListener('hashchange', () => { if (items.length && location.hash.length > 1) { change(() => decode(location.hash)); history.replaceState(null, '', location.pathname); } });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
@@ -384,7 +421,7 @@ try {
   });
 } catch (e) { console.error(e); toast("This browser can't show 3D, so you can only build and share loadouts here."); }
 try {
-  items = await (await fetch('items.json?v=22')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
+  items = await (await fetch('items.json?v=24')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
   const old = store.get('state'); if (old?.fits?.length === 9) { st = old; for (const f of st.fits) f.on = f.on.map(w => w && byId.has(w.id) ? w : null); }
   else {
     const STOCK = ['Scattergun,Pistol,Bat', 'Rocket Launcher,Shotgun,Shovel', 'Flame Thrower,Shotgun,Fire Axe', 'Grenade Launcher,Stickybomb Launcher,Bottle', 'Minigun,Shotgun,Fists', 'Shotgun,Pistol,Wrench', 'Syringe Gun,Medi Gun,Bonesaw', 'Sniper Rifle,SMG,Kukri', ',Revolver,Knife'];

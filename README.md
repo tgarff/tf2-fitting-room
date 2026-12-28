@@ -4,7 +4,9 @@ An unofficial, phone-first way to try on Team Fortress 2 weapons and cosmetics i
 
 The interface and 3D viewer here are written from scratch. Item data, icons, models and textures load at runtime from [loadout.tf](https://loadout.tf) by [Baldurstod](https://github.com/baldurstod), which also offers unusual effects, taunts and more. Please [support its creator](https://patreon.com/loadout).
 
-Not affiliated with loadout.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.
+Prices load live from [PriceDB](https://pricedb.io), which follows backpack.tf listings.
+
+Not affiliated with loadout.tf, PriceDB, backpack.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.
 
 ## Updating after a TF2 update
 
