@@ -119,15 +119,15 @@ function draw() {
     if (st.cls === 8 && !n) return ''; // Spy has no primary
     if (!w) return `<button class="slot empty" data-n="${n}" aria-label="Add ${LABEL[n].toLowerCase()}"><span>${hanger}</span><em>${LABEL[n]}</em></button>`;
     const [g, s] = look(w), h = n < 3 && n === f.held && !g.w;
-    return `<button class="slot${h ? ' held' : ''}" data-n="${n}" aria-label="${esc(LABEL[n] + ': ' + g.n + (h ? ', in hand' : ''))}"><span><img src="${esc(icon(s))}" alt="" loading="lazy">${PAINTS[w.p] && g.p ? `<i style="background:${css(PAINTS[w.p])}"></i>` : ''}</span><em>${esc(short(g.n))}</em></button>`;
+    return `<button class="slot${h ? ' held' : ''}" data-n="${n}" aria-label="${esc(LABEL[n] + ': ' + g.n + (h ? ', in hand' : '') + (w.l ? ', locked' : ''))}"><span>${w.l ? `<u>${lockIcon(true)}</u>` : ''}<img src="${esc(icon(s))}" alt="" loading="lazy">${PAINTS[w.p] && g.p ? `<i style="background:${css(PAINTS[w.p])}"></i>` : ''}</span><em>${esc(short(g.n))}</em></button>`;
   }).join('');
 }
 let timer;
-function toast(text, act, fn) {
+function toast(text, act, fn, ms = 5000) {
   clearTimeout(timer); const t = $('#toast'); t.innerHTML = ''; if (!text) return;
   const d = document.createElement('div'), s = document.createElement('span'); s.textContent = text; d.append(s);
   if (act) { const b = document.createElement('button'); b.textContent = act; b.onclick = fn; d.append(b); }
-  t.append(d); timer = setTimeout(() => { t.innerHTML = ''; }, 5000);
+  t.append(d); timer = setTimeout(() => { t.innerHTML = ''; }, ms);
 }
 function openSheet(v) {
   if (!view) { opener = document.activeElement; history.pushState({ sheet: 1 }, ''); }
@@ -152,7 +152,7 @@ function redraw(top) {
     html = `<div class="find"><div class="seek"><input id="q" type="search" placeholder="Search ${v.n < 3 ? 'weapons' : 'cosmetics'}" aria-label="Search" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(v.q || '')}">${v.n > 2 ? `<button class="btn" data-filters><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>Filter${active().length ? ` <b>${active().length}</b>` : ''}</button>` : ''}</div>${v.n > 2 ? `<div class="chips">${active().map(([k, l]) => `<button class="chip on" data-drop="${k}" aria-label="Remove filter: ${esc(l)}">${esc(l)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>`).join('')}${['All', ...AREAS.filter(a => items.some(g => g.c[st.cls] && g.s === 'cosmetic' && g.e.some(e => a[1].includes(e)))).map(a => a[0])].map(a => chip(a, (v.area || 'All') === a, `data-area="${a}"`)).join('')}</div>` : ''}</div><div class="grid" id="results"></div>`;
   } else if (v.kind === 'item') {
     const w = fit().on[v.n]; if (!w) return closeSheet(); const [g] = look(w); title = short(g.n);
-    html = `<div class="row">${v.n < 3 && !g.w ? `<button class="btn" data-hold ${fit().held === v.n ? 'disabled' : ''}>${fit().held === v.n ? 'In hand' : 'Hold'}</button>` : ''}<button class="btn main" data-swap>Change</button><button class="btn" data-off>Remove</button></div>`;
+    html = `<div class="row">${v.n < 3 && !g.w ? `<button class="btn" data-hold ${fit().held === v.n ? 'disabled' : ''}>${fit().held === v.n ? 'In hand' : 'Hold'}</button>` : ''}<button class="btn main" data-swap>Change</button><button class="btn" data-off>Remove</button></div><button class="btn wide lock" data-locked aria-pressed="${!!w.l}">${lockIcon(w.l)}${w.l ? 'Locked: random outfits keep this' : 'Lock for random outfits'}</button>`;
     if (g.st.length > 1) html += `<h3>Style</h3><div class="styles">${g.st.map((s, k) => chip(s.n || (k ? `Style ${k + 1}` : 'Regular'), k === w.s, `data-style="${k}"`)).join('')}</div>`;
     if (g.wp) html += `<button class="btn wide" style="margin-top:0" data-warpaint>${w.wp ? `War paint: ${esc(warName(w) || '')}` : 'Add a war paint'}</button>`;
     if (g.p) html += `<h3>Paint <span>${esc(PAINTS[w.p]?.[0] || 'None')}</span></h3>${paints(w)}`;
@@ -280,20 +280,28 @@ function splash(list) { // half the time one matching color, otherwise a differe
 }
 /* Random outfits follow the game's own conflict rules. g.q fills in items whose conflict info is missing or broken in the game files. */
 const overlap = (a, b) => clash({ e: a.q || a.e }, { e: b.q || b.e });
+/* w.l marks a locked item: random picks work around it */
+const lockIcon = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.500"/><path d="${on ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V7a4 4 0 0 1 7.700-1.500'}"/></svg>`;
+function setLock(n, on) { change(() => { const w = fit().on[n]; if (on) w.l = 1; else delete w.l; }); }
 function threeCosmetics() {
-  const cos = pool('cosmetic'), got = [];
-  for (let k = 0; k < 600 && got.length < 3; k++) { const g = any(cos); if (!got.some(x => x === g || overlap(x, g))) got.push(g); }
-  const on = got.map(g => ({ id: g.id, s: Math.random() * g.st.length | 0 })); splash(on); while (on.length < 3) on.push(null); return on;
+  const kept = fit().on.slice(3).map(w => w?.l ? w : null), cos = pool('cosmetic'), got = kept.filter(Boolean).map(w => byId.get(w.id)), fresh = [];
+  for (let k = 0; k < 900 && got.length < 3; k++) { const g = any(cos); if (!got.some(x => x === g || overlap(x, g))) { got.push(g); fresh.push({ id: g.id, s: Math.random() * g.st.length | 0 }); } }
+  splash(fresh); return kept.map(w => w || fresh.shift() || null);
 }
 function roll() {
-  change(() => { fit().on.splice(3, 3, ...threeCosmetics()); });
-  const on = fit().on.slice(3).filter(Boolean), names = on.map(w => short(byId.get(w.id).n)), text = names.join(', ');
-  on.some(w => byId.get(w.id).p) ? toast(text, 'Repaint', repaint) : toast(text);
+  if (fit().on.slice(3).every(w => w?.l)) return rolled('All three are locked. Tap one to unlock it.');
+  change(() => { fit().on.splice(3, 3, ...threeCosmetics()); }); rolled();
 }
-function repaint() { change(() => splash(fit().on.slice(3))); toast('New colors', 'Repaint', repaint); }
+function rolled(note) { // the three picks, each with its lock
+  const cards = fit().on.slice(3).map((w, k) => w ? `<button class="pick" data-lock="${k + 3}" aria-pressed="${!!w.l}" aria-label="${w.l ? 'Unlock' : 'Lock'} ${esc(short(byId.get(w.id).n))}">${lockIcon(w.l)}<span>${esc(short(byId.get(w.id).n))}</span></button>` : '').join('');
+  const open = fit().on.slice(3).some(w => w && !w.l && byId.get(w.id).p);
+  toast(' ', null, null, 9000); const d = $('#toast div'); d.className = 'rolled';
+  d.innerHTML = `${note ? `<p>${note}</p>` : ''}<div class="picks">${cards}${open ? '<button class="again" data-repaint aria-label="New paint colors"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3s6.500 6.600 6.500 11.200A6.500 6.500 0 0 1 12 21a6.500 6.500 0 0 1-6.500-6.800C5.500 9.600 12 3 12 3Z"/></svg><span>Repaint</span></button>' : ''}</div>`;
+  d.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.lock) { const n = +b.dataset.lock; setLock(n, !fit().on[n].l); if (view?.kind === 'item') redraw(); } else change(() => splash(fit().on.slice(3).filter(w => w && !w.l))); rolled(); };
+}
 function random() {
   change(() => {
-    const f = fit(), on = SLOTS.slice(0, 3).map(k => { const g = any(pool(k)); return g ? { id: g.id, s: 0, ...(g.wp && war.length && Math.random() < 0.6 ? { wp: { paint: any(war)[0], wear: Math.random() * 5 | 0, seed: Math.random() * 1e9 | 0 } } : {}) } : null; });
+    const f = fit(), on = SLOTS.slice(0, 3).map((k, n) => { if (f.on[n]?.l) return f.on[n]; const g = any(pool(k)); return g ? { id: g.id, s: 0, ...(g.wp && war.length && Math.random() < 0.6 ? { wp: { paint: any(war)[0], wear: Math.random() * 5 | 0, seed: Math.random() * 1e9 | 0 } } : {}) } : null; });
     f.on = [...on, ...threeCosmetics()]; f.held = any([0, 1, 2].filter(n => on[n] && !byId.get(on[n].id).w)) ?? 2;
   });
 }
@@ -332,6 +340,7 @@ $('#sheet-body').onclick = e => {
     if (at < 0 && byId.get(d.id).p && !$('#toast').textContent) toast(`${short(byId.get(d.id).n)} can be painted`, 'Paint', () => { toast(''); openSheet({ kind: 'paint', want: fit().on.findIndex(w => w?.id === d.id), from: v }); }); }
   else if ('hold' in d) { change(() => { f.held = v.n; }); redraw(); }
   else if ('swap' in d) openSheet({ kind: 'pick', n: v.n, from: v });
+  else if ('locked' in d) { setLock(v.n, !f.on[v.n].l); redraw(); }
   else if ('off' in d) { closeSheet(); takeOff(v.n); }
   else if ('warpaint' in d) { if (f.held !== v.n) { f.held = v.n; commit(); } openSheet({ kind: 'paint', want: v.n, from: v }); }
   else if (d.style) { change(() => { f.on[v.n].s = +d.style; if (+d.style) delete f.on[v.n].wp; }); redraw(); }
