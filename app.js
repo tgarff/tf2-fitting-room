@@ -14,7 +14,6 @@ const CLASH = { glasses: ['face', 'lenses'], whole_head: ['hat', 'face', 'glasse
 
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('fr.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('fr.' + k, JSON.stringify(v)); } catch {} } };
 const FILTERS = [
-  ['who', 'Worn by', () => [['one', `${CLASS[st.cls]} only`], ['some', 'Multi-class'], ['all', 'All classes']]],
   ['ev', 'Event', () => [['h', 'Halloween'], ['w', 'Smissmas'], ['s', 'Summer']]],
   ['gr', 'Rarity', () => [['r', 'Mercenary'], ['m', 'Commando'], ['l', 'Assassin'], ['a', 'Elite']]],
   ['yr', 'Year added', () => [...new Set(items.map(g => g.y).filter(Boolean))].sort((a, b) => b - a).map(y => [y, `20${y}`])],
@@ -24,14 +23,23 @@ let filt = {}, spooky = store.get('halloween', false);
 const isSpooky = g => !!g.h; // only items the game restricts to Halloween and full moons
 const allowed = g => spooky || !isSpooky(g);
 function setSpooky(on) { spooky = on; store.set('halloween', on); if (!on) delete filt.spooky; }
+// one-class, multi-class and all-class items: each switches on or off, for the lists and the dice
+const KINDS = () => [['one', `${CLASS[st.cls]} only`], ['some', 'Multi-class'], ['all', 'All-class']];
+const kindOf = g => { const c = Object.keys(g.c).length; return c === 1 ? 'one' : c === 9 ? 'all' : 'some'; };
+let kinds = { one: true, some: true, all: true, ...store.get('kinds', {}) };
+function setKind(k, on) {
+  if (!on && !Object.entries(kinds).some(([x, v]) => v && x !== k)) { toast('Keep at least one of these on'); return; }
+  kinds = { ...kinds, [k]: on }; store.set('kinds', kinds);
+}
+const allKinds = () => { kinds = { one: true, some: true, all: true }; store.set('kinds', kinds); };
+const kindBox = () => `<h3>Cosmetics to include</h3><div class="styles kinds">${KINDS().map(([k, l]) => `<button class="chip" data-kind="${k}" aria-pressed="${kinds[k]}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${kinds[k] ? 'm5 12 5 5 9-10' : 'M12 6v12M6 12h12'}"/></svg>${esc(l)}</button>`).join('')}</div>`;
 const spookyBox = () => `<label class="check"><input type="checkbox" data-hw ${spooky ? 'checked' : ''}><span>Include Halloween-only items<small>The game only shows these at Halloween or a full moon. The dice never picks them.</small></span></label>`;
 const passes = (g, n) => {
-  const c = Object.keys(g.c).length;
-  return (!filt.who || filt.who === (c === 1 ? 'one' : c === 9 ? 'all' : 'some')) && (!filt.ev || g.v === filt.ev) && (!filt.gr || g.g === filt.gr) && (!filt.yr || g.y === filt.yr)
+  return kinds[kindOf(g)] && (!filt.ev || g.v === filt.ev) && (!filt.gr || g.g === filt.gr) && (!filt.yr || g.y === filt.yr)
     && (!filt.paint || g.p) && (!filt.styles || g.st.length > 1) && (!filt.spooky || g.h)
     && (!filt.fits || fit().on.every((w, k) => !w || k < 3 || k === n || w.id === g.id || !clash(byId.get(w.id), g)));
 };
-const active = () => FILTERS.flatMap(([k, , opts]) => { const o = filt[k] && opts().find(o => o[0] === filt[k]); return o ? [[k, o[1]]] : []; });
+const active = () => FILTERS.flatMap(([k, , opts]) => { const o = filt[k] && opts().find(o => o[0] === filt[k]); return o ? [[k, o[1]]] : []; }).concat(KINDS().filter(([k]) => !kinds[k]).map(([k, l]) => ['kind-' + k, `No ${l === 'Multi-class' || l === 'All-class' ? l.toLowerCase() : l}`]));
 const $ = q => document.querySelector(q), esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fresh = () => ({ cls: 0, team: 0, fits: CLASS.map(() => ({ held: 2, on: [null, null, null, null, null, null] })) });
 
@@ -150,7 +158,7 @@ function redraw(top) {
     html += `<p style="margin-top:18px"><a href="https://wiki.teamfortress.com/wiki/${encodeURIComponent(g.n.replace(/ /g, '_'))}" target="_blank" rel="noopener">Read about it on the TF2 wiki</a></p>`;
   } else if (v.kind === 'filter') {
     title = 'Filter cosmetics';
-    html = spookyBox() + FILTERS.map(([k, label, opts], n) => `${label ? `${n ? '</div>' : ''}<h3>${label}</h3><div class="styles">` : ''}${opts().map(o => chip(o[1], filt[k] === o[0], `data-f="${k}" data-v="${o[0]}"`)).join('')}`).join('') + `</div><div class="foot"><button class="btn" data-unfilter ${active().length ? '' : 'disabled'}>Clear</button><button class="btn main" data-show>Show ${matches(v.from).length} items</button></div>`;
+    html = kindBox() + spookyBox() + FILTERS.map(([k, label, opts], n) => `${label ? `${n ? '</div>' : ''}<h3>${label}</h3><div class="styles">` : ''}${opts().map(o => chip(o[1], filt[k] === o[0], `data-f="${k}" data-v="${o[0]}"`)).join('')}`).join('') + `</div><div class="foot"><button class="btn" data-unfilter ${active().length ? '' : 'disabled'}>Clear</button><button class="btn main" data-show>Show ${matches(v.from).length} items</button></div>`;
   } else if (v.kind === 'paint') {
     title = 'Paint'; const L = canPaint(), first = L.find(n => n > 2) ?? (L.includes(fit().held) ? fit().held : L[0]);
     if (!L.length) html = `<div class="none">${fit().on.slice(3).some(Boolean) ? "Nothing you have on can be painted." : 'Put on a cosmetic first.'}<br><button class="btn main" data-find>Show paintable cosmetics</button></div>`;
@@ -161,7 +169,7 @@ function redraw(top) {
     }
   } else if (v.kind === 'menu') {
     title = 'Options';
-    html = `${spookyBox()}<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo<small>With a list of what you have on</small></button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
+    html = `${kindBox()}${spookyBox()}<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo<small>With a list of what you have on</small></button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
   } else if (v.kind === 'photo') {
     title = 'Photo';
     html = `<div class="chips flush">${[['card', 'With item list'], ['plain', 'Character only'], ['clear', 'No background']].map(([k, l]) => chip(l, v.style === k, `data-shot="${k}"`)).join('')}</div><div class="shot"><img id="shot" alt="Preview of your photo"></div><div class="foot"><button class="btn main" id="save" data-save disabled>Save or share</button></div>`;
@@ -264,7 +272,7 @@ async function savePhoto() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(shot); a.download = shot.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000);
 }
 const any = L => L[Math.random() * L.length | 0];
-const pool = k => items.filter(g => !isSpooky(g) && g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal')) /* random picks never use Halloween-only items */;
+const pool = k => items.filter(g => !isSpooky(g) && g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal') && (k !== 'cosmetic' || kinds[kindOf(g)])) /* random picks never use Halloween-only items */;
 function splash(list) { // half the time one matching color, otherwise a different one each
   const one = Math.random() < 0.5 ? Math.random() * PAINTS.length | 0 : null;
   for (const w of list) if (w && byId.get(w.id).p) w.p = one ?? (Math.random() * PAINTS.length | 0);
@@ -317,15 +325,16 @@ $('#sheet-body').onclick = e => {
   const b = e.target.closest('button'); if (!b || !view) return; const d = b.dataset, v = view, f = fit();
   if (d.class) { closeSheet(); if (+d.class !== st.cls) change(() => { st.cls = +d.class; }); }
   else if (d.area) { v.area = d.area; b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); $('#sheet-body').scrollTop = 0; results(); }
-  else if ('reset' in d) { v.q = ''; v.area = ''; filt = {}; redraw(true); }
+  else if ('reset' in d) { v.q = ''; v.area = ''; filt = {}; allKinds(); redraw(true); }
   else if (d.shot) { b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); showPhoto(d.shot); }
   else if ('save' in d) savePhoto();
   else if ('hwon' in d) { setSpooky(true); refreshPicks(); }
   else if ('filters' in d) openSheet({ kind: 'filter', from: v });
   else if (d.f) { const top = $('#sheet-body').scrollTop, val = isNaN(d.v) ? d.v : +d.v; if (filt[d.f] === val) delete filt[d.f]; else { filt[d.f] = val; if (d.f === 'spooky') setSpooky(true); } redraw(); $('#sheet-body').scrollTop = top; }
-  else if ('unfilter' in d) { filt = {}; redraw(); }
+  else if ('unfilter' in d) { filt = {}; allKinds(); redraw(); }
   else if ('show' in d) { view = v.from; redraw(true); }
-  else if (d.drop) { delete filt[d.drop]; redraw(true); }
+  else if (d.drop) { if (d.drop.startsWith('kind-')) setKind(d.drop.slice(5), true); else delete filt[d.drop]; redraw(true); }
+  else if (d.kind) { const top = $('#sheet-body').scrollTop; setKind(d.kind, !kinds[d.kind]); redraw(); $('#sheet-body').scrollTop = top; $(`[data-kind=${d.kind}]`)?.focus({ preventScroll: true }); }
   else if (d.id) { const at = f.on.findIndex(w => w?.id === d.id); $('#q').blur();
     if (at >= 0) { takeOff(at); if (v.n > 2) v.n = at; }
     else { toast(''); const add = v.n > 2 && !f.on[v.n]; wear(v.n, byId.get(d.id)); if (add) { const free = [3, 4, 5].find(n => !fit().on[n]); if (free) v.n = free; } }
@@ -384,5 +393,5 @@ try {
     const hat = items.find(g => g.n === 'Team Captain'); if (hat) st.fits[1].on[3] = { id: hat.id, s: 0 };
   }
   if (location.hash.length > 1 && decode(location.hash)) history.replaceState(null, '', location.pathname);
-  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, roll, overlap, spotsOf, get state() { return st; }, set(c) { st.cls = c; commit(); } };
+  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, roll, kindOf, overlap, spotsOf, get state() { return st; }, set(c) { st.cls = c; commit(); } };
 } catch (e) { console.error(e); toast("Couldn't load the item list.", 'Retry', () => location.reload()); }

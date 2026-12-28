@@ -101,3 +101,4 @@ body::after{content:"";position:fixed;z-index:-1;inset:0 0 0 auto;width:var(--si
 .shot{display:grid;place-items:center;min-height:200px;padding:14px 0 4px}#shot{max-width:100%;max-height:min(32dvh,460px);border-radius:10px;box-shadow:0 2px 12px #0003;-webkit-touch-callout:default}#shot:not([src]){visibility:hidden}
 #shot.clear{box-shadow:none;background:repeating-conic-gradient(#fff 0 25%,#e6dccd 0 50%) 0 0/20px 20px}
 @media(min-width:760px){#shot{max-height:calc(100dvh - 360px)}}
+.kinds{margin-bottom:12px}.kinds .chip{display:flex;align-items:center;gap:5px;padding:0 14px 0 9px}.kinds .chip svg{width:20px;height:20px}.kinds [aria-pressed=false]{background:none;box-shadow:inset 0 0 0 2px var(--line);color:var(--soft)}#sheet-body>h3:first-child{margin-top:4px}
