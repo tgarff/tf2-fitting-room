@@ -1,10 +1,10 @@
-import { Viewer } from './viewer.js';
+import { Viewer } from './viewer.js?v=2';
 
 const IMG = 'https://tf2content.loadout.tf/materials/';
 const CLASS = ['Scout', 'Soldier', 'Pyro', 'Demoman', 'Heavy', 'Engineer', 'Medic', 'Sniper', 'Spy'];
 const FILE = ['scout', 'soldier', 'pyro', 'demo', 'heavy', 'engineer', 'medic', 'sniper', 'spy'];
 const KEY = ['scout', 'soldier', 'pyro', 'demoman', 'heavy', 'engineer', 'medic', 'sniper', 'spy'];
-const SLOTS = ['primary', 'secondary', 'melee', 'c1', 'c2', 'c3'], LABEL = ['Primary', 'Secondary', 'Melee', 'Cosmetic', 'Cosmetic', 'Cosmetic'];
+const SLOTS = ['primary', 'secondary', 'melee', 'c1', 'c2', 'c3'], LABEL = ['Primary', 'Secondary', 'Melee', 'Cosmetic 1', 'Cosmetic 2', 'Cosmetic 3'];
 const PAINTS = `A Color Similar to Slate,2F4F4F|A Deep Commitment to Purple,7D4071|A Distinctive Lack of Hue,141414|A Mann's Mint,BCDDB3|After Eight,2D2D24|Aged Moustache Grey,7E7E7E|An Extraordinary Abundance of Tinge,E6E6E6|Australium Gold,E7B53B|Color No. 216-190-216,D8BED8|Dark Salmon Injustice,E9967A|Drably Olive,808000|Indubitably Green,729E42|Mann Co. Orange,CF7336|Muskelmannbraun,A57545|Noble Hatter's Violet,51384A|Peculiarly Drab Tincture,C5AF91|Pink as Hell,FF69B4|Radigan Conagher Brown,694D3A|The Bitter Taste of Defeat and Lime,32CD32|The Color of a Gentlemann's Business Pants,F0E68C|Ye Olde Rustic Colour,7C6C57|Zepheniah's Greed,424F3B|An Air of Debonair,654740,28394D|Balaclavas Are Forever,3B1F23,18233D|Cream Spirit,C36C2D,B88035|Operator's Overalls,483838,384248|Team Spirit,B8383B,5885A2|The Value of Teamwork,803020,256D8D|Waterlogged Lab Coat,A89A8C,839FA3`.split('|').map(p => p.split(','));
 const AREAS = [['Hats', ['hat', 'whole_head', 'pyro_head_replacement', 'demo_head_replacement']], ['Face', ['face', 'glasses', 'beard', 'lenses', 'head_skin', 'ears', 'soldier_cigar', 'medic_pipe']],
   ['Outfits', ['shirt', 'spy_coat', 'soldier_coat', 'sniper_vest', 'sleeves', 'arms', 'zombie_body', 'arm_tattoos', 'demoman_collar', 'necklace', 'left_shoulder', 'right_shoulder']],
@@ -39,11 +39,12 @@ function decode(h) {
   return true;
 }
 function wear(n, g) {
-  const f = fit(), out = [];
+  const f = fit(), out = [], was = n > 2 && f.on[n];
   change(() => {
     if (n > 2) f.on.forEach((w, k) => { if (w && k > 2 && k !== n && (w.id === g.id || clash(byId.get(w.id), g))) { if (w.id !== g.id) out.push(short(byId.get(w.id).n)); f.on[k] = null; } });
     f.on[n] = { id: g.id, s: 0 }; if (n < 3 && !g.w) f.held = n;
   });
+  if (was && !out.length) toast(`Swapped out ${short(byId.get(was.id).n)}`, 'Undo', undo);
   if (out.length) toast(`Took off ${out.join(' and ')}, which can't be worn with this`, 'Undo', undo);
 }
 const takeOff = n => { const g = byId.get(fit().on[n].id); change(() => { fit().on[n] = null; }, `Removed ${short(g.n)}`); };
@@ -106,7 +107,7 @@ function redraw(top) {
     html = `<div class="classes">${CLASS.map((c, k) => { const n = st.fits[k].on.filter(Boolean).length; return `<button data-class="${k}" aria-pressed="${k === st.cls}">${c}<small>${n ? n + (n > 1 ? ' items' : ' item') : 'Empty'}</small></button>`; }).join('')}</div>`;
   } else if (v.kind === 'pick') {
     title = v.n < 3 ? `${LABEL[v.n]} weapon` : 'Cosmetics';
-    html = `<div class="find"><input id="q" type="search" placeholder="Search ${v.n < 3 ? 'weapons' : 'cosmetics'}" aria-label="Search" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(v.q || '')}">${v.n > 2 ? `<div class="chips">${['All', ...AREAS.map(a => a[0]), 'Paintable'].map(a => chip(a, (v.area || 'All') === a, `data-area="${a}"`)).join('')}</div>` : ''}</div><div class="grid" id="results"></div>`;
+    html = `<div class="find"><input id="q" type="search" placeholder="Search ${v.n < 3 ? 'weapons' : 'cosmetics'}" aria-label="Search" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(v.q || '')}">${v.n > 2 ? `<div class="chips">${['All', ...AREAS.filter(a => items.some(g => g.c[st.cls] && g.s === 'cosmetic' && g.e.some(e => a[1].includes(e)))).map(a => a[0]), 'Paintable'].map(a => chip(a, (v.area || 'All') === a, `data-area="${a}"`)).join('')}</div>` : ''}</div><div class="grid" id="results"></div>`;
   } else if (v.kind === 'item') {
     const w = fit().on[v.n]; if (!w) return closeSheet(); const [g] = look(w); title = short(g.n);
     html = `<div class="row">${v.n < 3 && !g.w ? `<button class="btn" data-hold ${fit().held === v.n ? 'disabled' : ''}>${fit().held === v.n ? 'In hand' : 'Hold'}</button>` : ''}<button class="btn main" data-swap>Change</button><button class="btn" data-off>Remove</button></div>`;
@@ -123,8 +124,13 @@ function redraw(top) {
     title = 'About';
     html = `<p>Fitting Room is an unofficial, phone-first way to try on Team Fortress 2 items.</p><p>Item data and 3D models load from <a href="https://loadout.tf" target="_blank" rel="noopener">loadout.tf</a>, made by Baldurstod. It also has unusual effects, war paints and taunts, which this version doesn't. You can <a href="https://patreon.com/loadout" target="_blank" rel="noopener">support its creator on Patreon</a>.</p><p>Not affiliated with loadout.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.</p>`;
   }
-  $('#sheet-title').textContent = title; body.innerHTML = html; if (top) body.scrollTop = 0;
+  $('#sheet-title').textContent = title; worn(); body.innerHTML = html; if (top) body.scrollTop = 0;
   if (v.kind === 'pick') { results(); $('#q').oninput = e => { v.q = e.target.value; body.scrollTop = 0; results(); }; $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); }; }
+}
+/* the three cosmetic slots, shown above the list; the outlined one gets the next pick */
+function worn() {
+  const box = $('#worn'); box.hidden = !(view?.kind === 'pick' && view.n > 2); if (box.hidden) { box.innerHTML = ''; return; }
+  box.innerHTML = [3, 4, 5].map(n => { const w = fit().on[n], g = w && look(w); return `<button data-slot="${n}" class="${w ? '' : 'empty'}" aria-pressed="${n === view.n}" aria-label="${esc(LABEL[n] + ': ' + (w ? g[0].n : 'empty'))}">${w ? `<img src="${esc(icon(g[1]))}" alt="">` : n - 2}</button>`; }).join('');
 }
 let shown = [], count = 0;
 function results() {
@@ -174,6 +180,7 @@ const act = {
 };
 $('#class').onclick = () => openSheet({ kind: 'class' }); $('#menu').onclick = () => openSheet({ kind: 'menu' }); $('#undo').onclick = undo; $('#close').onclick = closeSheet;
 $('#back').onclick = () => { view = view.from; redraw(true); };
+$('#worn').onclick = e => { const b = e.target.closest('button'); if (b) { view.n = +b.dataset.slot; worn(); refreshPicks(); } };
 $('#team').onclick = e => { const t = e.target.dataset.t; if (t !== undefined && +t !== st.team) change(() => { st.team = +t; }); };
 $('#view').onclick = e => { const v = viewer?.view === 'head' ? 'body' : 'head'; viewer?.frame(false, v); e.target.textContent = v === 'head' ? 'Full body' : 'Face'; };
 $('#dock').onclick = e => { const b = e.target.closest('.slot'); if (b) { const n = +b.dataset.n; openSheet({ kind: fit().on[n] ? 'item' : 'pick', n }); } };
@@ -183,7 +190,10 @@ $('#sheet-body').onclick = e => {
   if (d.class) { closeSheet(); if (+d.class !== st.cls) change(() => { st.cls = +d.class; }); }
   else if (d.area) { v.area = d.area; b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); $('#sheet-body').scrollTop = 0; results(); }
   else if ('reset' in d) { v.q = ''; v.area = ''; redraw(true); }
-  else if (d.id) { const at = f.on.findIndex(w => w?.id === d.id); $('#q').blur(); at >= 0 ? takeOff(at) : wear(v.n, byId.get(d.id)); refreshPicks(); }
+  else if (d.id) { const at = f.on.findIndex(w => w?.id === d.id); $('#q').blur();
+    if (at >= 0) { takeOff(at); if (v.n > 2) v.n = at; }
+    else { const add = v.n > 2 && !f.on[v.n]; wear(v.n, byId.get(d.id)); if (add) { const free = [3, 4, 5].find(n => !fit().on[n]); if (free) v.n = free; } }
+    worn(); refreshPicks(); }
   else if ('hold' in d) { change(() => { f.held = v.n; }); redraw(); }
   else if ('swap' in d) openSheet({ kind: 'pick', n: v.n, from: v });
   else if ('off' in d) { closeSheet(); takeOff(v.n); }

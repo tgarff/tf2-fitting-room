@@ -341,13 +341,16 @@ export class Viewer {
   }
   frame(now, view = this.view) { // fit the whole body, or the head, whatever the screen shape
     this.view = view; const head = this.player?.index.get('bip_head'), top = head !== undefined ? this.player.bones[head].matrix.elements[14] : 68;
-    const y = view === 'head' ? top + 3 : (top + 10) / 2, high = view === 'head' ? 36 : top + 14, wide = view === 'head' ? 34 : 62;
+    const at = new THREE.Vector3();
+    if (view === 'head' && head !== undefined) { this.root.updateMatrixWorld(); at.setFromMatrixPosition(this.player.bones[head].matrix); this.root.localToWorld(at); }
+    const y = view === 'head' ? top + 5 : (top + 10) / 2, high = view === 'head' ? 36 : top + 14, wide = view === 'head' ? 34 : 62;
     // leave room for the buttons that float over the top and bottom edges
     const H = this.el.clientHeight || 1, padT = 66, padB = view === 'head' ? 20 : H > 480 ? 54 : 40, free = Math.max(80, H - padT - padB);
     const f = Math.tan(this.camera.fov * Math.PI / 360) * 2, dist = Math.max(high / f * H / free, wide / f / this.camera.aspect);
     const mid = y + (padT - padB) / 2 / H * dist * f;
     const dir = now ? new THREE.Vector3(0.28, 0.06, 1).normalize() : this.camera.position.clone().sub(this.controls.target).normalize();
-    this.goal = { t: new THREE.Vector3(0, mid, 0), p: new THREE.Vector3(0, mid, 0).addScaledVector(dir, dist) };
+    const t = new THREE.Vector3(at.x, mid, at.z);
+    this.goal = { t, p: t.clone().addScaledVector(dir, dist) };
     const w = this.el.clientWidth; if (w && view === 'body') this.camera.setViewOffset(w, H, -0.07 * w, 0, w, H); else this.camera.clearViewOffset(); // guns point left
     if (now || this.still) { this.controls.target.copy(this.goal.t); this.camera.position.copy(this.goal.p); this.goal = null; this.controls.update(); }
   }
