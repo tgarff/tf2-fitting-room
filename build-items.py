@@ -1,6 +1,8 @@
 """Trim loadout.tf's public item list to what this app needs. Usage: python3 build-items.py items_english.json > items.json"""
 import json,sys,re
 C=['scout','soldier','pyro','demoman','heavy','engineer','medic','sniper','spy']
+# 2010-2012 Halloween items whose files carry no event name
+OLD_HALLOWEEN=set('277 287 289 290 291 570 571 575 576 578 579 580 869 917 919 920 921 922 924 925 935 936 937 938 941'.split())
 src=json.load(open(sys.argv[1]))['items'];G={}
 for key,v in src.items():
     slot=v['item_slot'];slot='cosmetic' if slot in('misc','head','hat') else slot
@@ -35,7 +37,7 @@ for key,v in src.items():
             if ev:g['v']=ev
         elif re.match(r'(Winter|Summer) 20\d\d',v.get('collection') or ''):
             g['v']='w' if v['collection'][0]=='W' else 's';g['y']=int(v['collection'][9:11])
-        if g.get('h'):g['v']='h'
+        if g.get('h') or d in OLD_HALLOWEEN:g['v']='h'
         if v.get('grade'):g['g']=v['grade'][0]
     g['st'].append(st)
 L=sorted(G.values(),key=lambda g:g['n'].lower().removeprefix('the '))
