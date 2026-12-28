@@ -1,4 +1,4 @@
-import { Viewer } from './viewer.js?v=19';
+import { Viewer } from './viewer.js?v=26';
 import { paintList } from './paint.js?v=10';
 import { itemPrice, canPrice, keyScrap, long, brief } from './prices.js?v=24';
 
@@ -112,12 +112,24 @@ function render3d() {
 
 /* ---------- screen ---------- */
 const hanger = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>';
+const desk = matchMedia('(min-width:760px) and (min-height:521px)'); // room for a full side panel
+function deskPanel() {
+  const f = fit(), row = (w, n) => {
+    if (st.cls === 8 && !n) return '';
+    if (!w) return `<div class="lrow"><button class="slot empty" data-n="${n}"><span>${hanger}</span><em>Add ${n < 3 ? 'a ' + LABEL[n].toLowerCase() + ' weapon' : 'a cosmetic'}</em></button></div>`;
+    const [g, s] = look(w), p = g.p && PAINTS[w.p], h = n < 3 && n === f.held && !g.w, note = w.wp && g.wp ? `${warName(w) || 'War paint'}, ${WEAR[w.wp.wear]}` : p ? p[0] : g.st.length > 1 && s.n ? s.n : h ? 'In hand' : LABEL[n].replace(/ \d/, '');
+    return `<div class="lrow"><button class="slot${h ? ' held' : ''}" data-n="${n}"><span><img src="${esc(icon(s))}" alt=""></span><em>${esc(short(g.n))}<small>${p ? `<i style="background:${css(p)}"></i>` : ''}${esc(note)}</small></em>${showPrices ? `<b class="cost" data-cost="${n}"></b>` : ''}</button><button class="round flat" data-lk="${n}" aria-pressed="${!!w.l}" title="${w.l ? 'Unlock' : 'Lock for random outfits'}" aria-label="${w.l ? 'Unlock' : 'Lock'} ${esc(short(g.n))}">${lockIcon(w.l)}</button></div>`;
+  };
+  return `<h2>Loadout</h2><h3>Weapons</h3>${f.on.slice(0, 3).map(row).join('')}<h3>Cosmetics</h3>${f.on.slice(3).map((w, k) => row(w, k + 3)).join('')}
+    <div class="quick"><button class="btn" data-do="bill">Price</button><button class="btn" data-do="photo">Photo</button><button class="btn" data-do="share">Share</button><button class="btn" data-do="save">Save</button><button class="btn" data-do="saved">Saved loadouts</button></div>
+    <p class="keys"><span><kbd>R</kbd> random cosmetics</span><span><kbd>T</kbd> team</span><span><kbd>F</kbd> face</span><span><kbd>P</kbd> paint</span><span><kbd>/</kbd> search</span><span><kbd>Ctrl Z</kbd> undo</span></p>`;
+}
 function draw() {
   document.body.dataset.team = st.team; $('meta[name=theme-color]').content = st.team ? '#47718f' : '#a63a35';
   $('#class-name').textContent = CLASS[st.cls]; $('#undo').disabled = !past.length;
   document.querySelectorAll('#team button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.t === st.team));
   const f = fit();
-  $('#dock').innerHTML = f.on.map((w, n) => {
+  $('#dock').innerHTML = desk.matches ? deskPanel() : f.on.map((w, n) => {
     if (st.cls === 8 && !n) return ''; // Spy has no primary
     if (!w) return `<button class="slot empty" data-n="${n}" aria-label="Add ${LABEL[n].toLowerCase()}"><span>${hanger}</span><em>${LABEL[n]}</em></button>`;
     const [g, s] = look(w), h = n < 3 && n === f.held && !g.w;
@@ -143,7 +155,7 @@ async function priceUp() { // every equipped item, then its paint
 let bill = 0;
 async function drawTotal() {
   const b = $('#total'); b.hidden = !showPrices; if (!showPrices) return; const turn = ++bill; b.classList.add('wait'); if (!b.textContent) b.textContent = 'Pricing...';
-  try { const p = await priceUp(); if (turn !== bill) return; b.textContent = long(p.total, p.key) + (p.missing ? ' +' : ''); b.setAttribute('aria-label', `Loadout price ${b.textContent}. Show details`); } catch { if (turn === bill) b.textContent = 'Prices unavailable'; }
+  try { const p = await priceUp(); if (turn !== bill) return; b.textContent = long(p.total, p.key) + (p.missing ? ' +' : ''); for (const x of p.list) { const c = $(`[data-cost="${x.n}"]`); if (c) c.textContent = x.item ? x.item.free ? 'Free' : brief(x.item.scrap + (x.can?.scrap || 0), p.key) : 'No price'; } b.setAttribute('aria-label', `Loadout price ${b.textContent}. Show details`); } catch { if (turn === bill) b.textContent = 'Prices unavailable'; }
   if (turn === bill) b.classList.remove('wait');
 }
 async function drawBill() {
@@ -205,7 +217,7 @@ function redraw(top) {
     title = 'Loadout price'; html = '<div id="bill"><p class="none">Checking prices...</p></div>';
   } else if (v.kind === 'photo') {
     title = 'Photo';
-    html = `<div class="chips flush">${[['card', 'With item list'], ['plain', 'Character only'], ['clear', 'No background']].map(([k, l]) => chip(l, v.style === k, `data-shot="${k}"`)).join('')}</div><div class="shot"><img id="shot" alt="Preview of your photo"></div><div class="foot"><button class="btn main" id="save" data-save disabled>Save or share</button></div>`;
+    html = `<div class="chips flush">${[['card', 'With item list'], ['plain', 'Character only'], ['clear', 'No background']].map(([k, l]) => chip(l, v.style === k, `data-shot="${k}"`)).join('')}</div><div class="shot"><img id="shot" alt="Preview of your photo"></div><div class="foot"><button class="btn main" id="save" data-save disabled>${matchMedia('(pointer:coarse)').matches ? 'Save or share' : 'Download'}</button>${navigator.clipboard?.write && !matchMedia('(pointer:coarse)').matches ? '<button class="btn" data-copyshot>Copy image</button>' : ''}</div>`;
   } else if (v.kind === 'saved') {
     title = 'Saved loadouts'; const L = store.get('saved', []);
     html = L.length ? `<div class="list">${L.map((s, k) => `<div class="saved"><button data-load="${k}">${esc(s.name)}<small>${esc(s.what)}</small></button><button class="round flat" data-forget="${k}" aria-label="Delete ${esc(s.name)}"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>`).join('')}</div>` : '<p class="none">Nothing saved yet. Dress a class, then choose Save loadout in Options.</p>';
@@ -217,6 +229,7 @@ function redraw(top) {
   if (v.kind === 'bill') drawBill();
   if (v.kind === 'photo') showPhoto(v.style);
   if ($('#wq')) $('#wq').oninput = e => { const q = e.target.value.toLowerCase().trim(); document.querySelectorAll('#wars .item').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(q); }); };
+  if (v.kind === 'pick' && top && desk.matches && matchMedia('(pointer:fine)').matches) setTimeout(() => $('#q')?.focus({ preventScroll: true }));
   if (v.kind === 'pick') { results(); $('#q').oninput = e => { v.q = e.target.value; body.scrollTop = 0; results(); }; $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); }; }
 }
 /* the three cosmetic slots, shown above the list; the outlined one gets the next pick */
@@ -352,7 +365,9 @@ $('#back').onclick = () => { view = view.from; redraw(true); };
 $('#worn').onclick = e => { const b = e.target.closest('button'); if (b) { view.n = +b.dataset.slot; worn(); refreshPicks(); } };
 $('#team').onclick = e => { const t = e.target.dataset.t; if (t !== undefined && +t !== st.team) change(() => { st.team = +t; }); };
 $('#view').onclick = e => { viewer?.frame(false, viewer.view === 'body' ? 'head' : 'body'); label(); };
-$('#dock').onclick = e => { const b = e.target.closest('.slot'); if (b) { const n = +b.dataset.n; openSheet({ kind: fit().on[n] ? 'item' : 'pick', n }); } };
+desk.addEventListener('change', () => draw());
+$('#dock').onclick = e => { const x = e.target.closest('button')?.dataset; if (x?.lk) { setLock(+x.lk, !fit().on[+x.lk].l); $(`[data-lk="${x.lk}"]`)?.focus({ preventScroll: true }); return; } if (x?.do) return act[x.do]();
+  const b = e.target.closest('.slot'); if (b) { const n = +b.dataset.n; openSheet({ kind: fit().on[n] ? 'item' : 'pick', n }); } };
 $('#sheet-body').addEventListener('scroll', e => { const b = e.target; if (b.scrollTop + b.clientHeight > b.scrollHeight - 700) more(); }, { passive: true });
 $('#sheet-body').onclick = e => {
   const b = e.target.closest('button'); if (!b || !view) return; const d = b.dataset, v = view, f = fit();
@@ -361,6 +376,7 @@ $('#sheet-body').onclick = e => {
   else if ('reset' in d) { v.q = ''; v.area = ''; filt = {}; allKinds(); redraw(true); }
   else if (d.shot) { b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); showPhoto(d.shot); }
   else if ('save' in d) savePhoto();
+  else if ('copyshot' in d) { if (shot) navigator.clipboard.write([new ClipboardItem({ 'image/png': shot })]).then(() => toast('Image copied'), () => toast("Couldn't copy the image. Try Download.")); }
   else if ('reprice' in d) redraw();
   else if ('hwon' in d) { setSpooky(true); refreshPicks(); }
   else if ('filters' in d) openSheet({ kind: 'filter', from: v });
@@ -400,7 +416,13 @@ $('#total').onclick = () => openSheet({ kind: 'bill' });
 $('#sheet-body').addEventListener('change', e => { if ('prices' in e.target.dataset) { showPrices = e.target.checked; store.set('prices', showPrices); drawTotal(); } if ('hw' in e.target.dataset) { const top = $('#sheet-body').scrollTop; setSpooky(e.target.checked); redraw(); $('#sheet-body').scrollTop = top; $('[data-hw]')?.focus({ preventScroll: true }); } });
 addEventListener('popstate', () => { if (view) closeSheet(true); });
 addEventListener('hashchange', () => { if (items.length && location.hash.length > 1) { change(() => decode(location.hash)); history.replaceState(null, '', location.pathname); } });
-addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') return closeSheet();
+  if (!items.length || e.altKey || /^(input|textarea|select)$/i.test(e.target.tagName) && e.target.type !== 'checkbox') return;
+  const k = e.key.toLowerCase(); if (e.ctrlKey || e.metaKey) { if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } return; }
+  const go = { r: () => $('#dice').click(), t: () => $(`[data-t="${1 - st.team}"]`).click(), f: () => $('#view').click(), p: () => $('#paint').click(), '/': () => { if (view?.kind !== 'pick') openSheet({ kind: 'pick', n: [3, 4, 5].find(n => !fit().on[n]) ?? 5 }); $('#q')?.focus(); } }[k];
+  if (go) { e.preventDefault(); go(); }
+});
 { // swipe the sheet down to close it
   let y0 = null, dy = 0; const S = $('#sheet');
   for (const h of [$('#grab'), $('#sheet-head')]) {

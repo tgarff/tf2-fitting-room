@@ -384,6 +384,16 @@ function applyPose(actor, pose, time) {
 }
 
 /* ---------- viewer ---------- */
+function fitPoints(pts, f, aspect) { // grow the distance until every point is inside the frame, then center what is seen
+  const span = k => { let a = 1e9, b = -1e9; for (const q of pts) { a = Math.min(a, q[k]); b = Math.max(b, q[k]); } return (a + b) / 2; };
+  let cx = span(0), cy = span(1), dist = 60;
+  for (let pass = 0; pass < 3; pass++) {
+    dist = 0; for (const [x, y, z] of pts) dist = Math.max(dist, z + Math.abs(y - cy) / f * 1.05, z + Math.abs(x - cx) / f / aspect * 1.05);
+    let l = 1e9, r = -1e9, t = -1e9, b = 1e9; for (const [x, y, z] of pts) { const d = dist - z; l = Math.min(l, (x - cx) / d); r = Math.max(r, (x - cx) / d); t = Math.max(t, (y - cy) / d); b = Math.min(b, (y - cy) / d); }
+    cx += (l + r) / 2 * dist; cy += (t + b) / 2 * dist;
+  }
+  return { cx, cy, dist };
+}
 export class Viewer {
   constructor(el, { onBusy = () => {}, onFail = () => {} } = {}) {
     Object.assign(this, { el, onBusy, onFail });
@@ -397,14 +407,27 @@ export class Viewer {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.12, minDistance: 20, maxDistance: 480, maxPolarAngle: 1.75, rotateSpeed: 0.8 });
     this.actors = new Map(); this.pose = null; this.time = 0; this.still = matchMedia('(prefers-reduced-motion:reduce)').matches;
-    this.view = 'body'; this.controls.addEventListener('start', () => { this.goal = null; });
+    this.view = 'body'; this.controls.addEventListener('start', () => { this.goal = null; this.touched = true; }); this.gap = matchMedia('(pointer:fine)').matches ? 7 : 30; // smoother on computers, easier on phone batteries
     new ResizeObserver(() => this.resize()).observe(el); this.resize(); this.frame(true);
-    let last = 0; const loop = t => { requestAnimationFrame(loop); if (document.hidden || t - last < 30) return; const dt = Math.min(0.1, (t - last) / 1000); last = t; this.tick(dt); };
+    let last = 0; const loop = t => { requestAnimationFrame(loop); if (document.hidden || t - last < this.gap) return; const dt = Math.min(0.1, (t - last) / 1000); last = t; this.tick(dt); };
     requestAnimationFrame(loop);
   }
   resize() {
     const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return;
     this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.frame(false); this.draw();
+  }
+  points(right, up, dir) { // sampled surface points, measured along the camera's axes
+    const pts = [], p = new THREE.Vector3();
+    for (const a of this.actors.values()) for (const { mesh } of a.meshes) if (mesh?.visible) { const n = mesh.geometry.attributes.position.count, step = Math.max(1, n / 200 | 0); for (let k = 0; k < n; k += step) { mesh.getVertexPosition(k, p).applyMatrix4(mesh.matrixWorld); pts.push([p.dot(right), p.dot(up), p.dot(dir)]); } }
+    return pts;
+  }
+  frameWide(now, dir) { // roomy screens: fit exactly what is worn, tall hats and long guns included
+    this.draw(); this.root.updateMatrixWorld(true); const W = this.el.clientWidth, H = this.el.clientHeight, top = 34, bottom = 46;
+    const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right), pts = this.points(right, up, dir); if (!pts.length) return;
+    const { cx, cy, dist } = fitPoints(pts, Math.tan(this.camera.fov * Math.PI / 360) * (H - top - bottom) / H, W / (H - top - bottom));
+    const t = right.clone().multiplyScalar(cx).addScaledVector(up, cy + (top - bottom) / 2 / H * 2 * Math.tan(this.camera.fov * Math.PI / 360) * dist);
+    this.camera.clearViewOffset(); this.goal = { t, p: t.clone().addScaledVector(dir, dist) };
+    if (now || this.still) { this.controls.target.copy(t); this.camera.position.copy(this.goal.p); this.goal = null; this.controls.update(); }
   }
   frameGun(now) { // side-on to whatever is in hand
     const a = [...this.actors].find(([k, q]) => k[0] < 3 && k[1] === 'm' && q.held)?.[1]; if (!a) return this.frame(now, 'body');
@@ -433,6 +456,7 @@ export class Viewer {
     const f = Math.tan(this.camera.fov * Math.PI / 360) * 2, dist = Math.max(high / f * H / free, wide / f / this.camera.aspect);
     const mid = y + (padT - padB) / 2 / H * dist * f;
     const dir = fresh ? new THREE.Vector3(0.28, 0.06, 1).normalize() : this.camera.position.clone().sub(this.controls.target).normalize();
+    this.touched = false; if (view === 'body' && this.player && this.el.clientHeight > 520 && this.el.clientWidth > 420) return this.frameWide(now, dir);
     const t = new THREE.Vector3(at.x, mid, at.z);
     this.goal = { t, p: t.clone().addScaledVector(dir, dist) };
     const w = this.el.clientWidth; if (w && view === 'body') this.camera.setViewOffset(w, H, -0.07 * w, 0, w, H); else this.camera.clearViewOffset(); // guns point left
@@ -465,23 +489,15 @@ export class Viewer {
     for (const a of this.actors.values()) if (!keep.has(a)) a.dispose();
     this.actors = want; this.player = want.get('player'); this.pose = pose;
     for (const a of want.values()) if (!a.group.parent) this.root.add(a.group);
-    this.player.bodygroups(spec.bodygroups); this.draw(); if (this.view === 'gun') this.frame(false); else if (newPlayer) this.frame(true); this.onBusy(false); if (failed.length) this.onFail(failed);
+    this.player.bodygroups(spec.bodygroups); this.draw(); if (this.view === 'gun') this.frame(false); else if (newPlayer) this.frame(true); else if (!this.touched && this.view === 'body' && this.el.clientWidth > 420 && this.el.clientHeight > 520) this.frame(false); this.onBusy(false); if (failed.length) this.onFail(failed);
   }
   /** The character alone on a clear background, fitted to w x h from the current angle. */
   snap(w, h, { shadow = true, top = 24, bottom = 24 } = {}) {
     const cam = new THREE.PerspectiveCamera(this.camera.fov, w / (h - top - bottom), 1, 2000), dir = this.camera.position.clone().sub(this.controls.target).normalize(), f = Math.tan(cam.fov * Math.PI / 360);
     this.draw(); this.root.updateMatrixWorld(true);
-    const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right), pts = [], p = new THREE.Vector3();
-    for (const a of this.actors.values()) for (const { mesh } of a.meshes) if (mesh?.visible) { const n = mesh.geometry.attributes.position.count, step = Math.max(1, n / 200 | 0); for (let k = 0; k < n; k += step) { mesh.getVertexPosition(k, p).applyMatrix4(mesh.matrixWorld); pts.push([p.dot(right), p.dot(up), p.dot(dir)]); } }
+    const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right), pts = this.points(right, up, dir);
     if (!pts.length) return null;
-    // grow the distance until every point is inside the frame, then center what is seen
-    let cx = 0, cy = 0, dist = 60; const span = k => { let a = 1e9, b = -1e9; for (const q of pts) { a = Math.min(a, q[k]); b = Math.max(b, q[k]); } return [a, b]; };
-    const [x0, x1] = span(0), [y0, y1] = span(1); cx = (x0 + x1) / 2; cy = (y0 + y1) / 2;
-    for (let pass = 0; pass < 3; pass++) {
-      dist = 0; for (const [x, y, z] of pts) dist = Math.max(dist, z + Math.abs(y - cy) / f * 1.05, z + Math.abs(x - cx) / f / cam.aspect * 1.05);
-      let l = 1e9, r = -1e9, t = -1e9, b = 1e9; for (const [x, y, z] of pts) { const d = dist - z; l = Math.min(l, (x - cx) / d); r = Math.max(r, (x - cx) / d); t = Math.max(t, (y - cy) / d); b = Math.min(b, (y - cy) / d); }
-      cx += (l + r) / 2 * dist; cy += (t + b) / 2 * dist;
-    }
+    const { cx, cy, dist } = fitPoints(pts, f, cam.aspect);
     cam.position.copy(right).multiplyScalar(cx).addScaledVector(up, cy).addScaledVector(dir, dist); cam.up.set(0, 1, 0); cam.lookAt(cam.position.clone().sub(dir)); cam.updateMatrixWorld(); cam.setViewOffset(w, h - top - bottom, 0, -top, w, h); // the padding still shows floor and shadow
     const c = document.createElement('canvas'); c.width = w; c.height = h; const R = this.renderer;
     this.shadow.visible = shadow; R.setPixelRatio(1); R.setSize(w, h, false); R.render(this.scene, cam); c.getContext('2d').drawImage(R.domElement, 0, 0, w, h);
