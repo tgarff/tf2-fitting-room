@@ -22,6 +22,7 @@ for key,v in src.items():
     if v.get('material_override'):st['mo']=v['material_override']
     g=G.setdefault(d,{'id':d,'n':base,'t':v.get('item_type_name') or '','s':slot,'c':cl,'e':[r.lower() for r in v.get('equip_regions',[])],'st':[]})
     if v.get('paintable'):g['p']=1
+    if v.get('paintkit_base'):g['wp']=1
     if v.get('anim_slot'):g['a']=v['anim_slot'].upper()
     if v.get('item_class','').startswith('tf_wearable') and slot!='cosmetic':g['w']=1
     if v.get('holiday_restriction'):g['h']=1

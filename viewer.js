@@ -1,5 +1,6 @@
 // Loads Source-engine models (MDL / VVD / VTX / VTF / VMT) and shows a dressed character.
 import * as THREE from 'three';
+import { bake } from './paint.js?v=10';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const HOST = 'https://tf2content.loadout.tf/';
@@ -138,7 +139,8 @@ const colour = s => {
 };
 
 /* VTF textures: mips are stored smallest first, so a byte cap simply stops at a smaller size. */
-const loadVTF = (path, cap, data3 = false) => once('vtf:' + path + cap + data3, async () => {
+const loadVTF = (path, cap, data3 = false) => once('vtf:' + path + cap + data3, () => readVTF(path, cap, data3));
+export async function readVTF(path, cap, data3 = false) {
   const data = await buf('materials/' + path.replace(/\.vtf$/i, '') + '.vtf', [0, cap - 1]), d = new Bin(data);
   const W = d.u16(16), H = d.u16(18), flags = d.i(20), frames = Math.max(1, d.u16(24)), fmt = d.i(52), mips = d.getUint8(56);
   let at = d.i(12);
@@ -164,7 +166,7 @@ const loadVTF = (path, cap, data3 = false) => once('vtf:' + path + cap + data3, 
   tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
   tex.wrapS = flags & 4 ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; tex.wrapT = flags & 8 ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.needsUpdate = true; return tex;
-});
+}
 function decode(s, p, w, h, fmt) {
   const out = new Uint8Array(w * h * 4);
   if (fmt === 13 || fmt === 14 || fmt === 15 || fmt === 20) {
@@ -218,7 +220,7 @@ vec4 mv=modelViewMatrix*vec4(transformed,1.); vN=transformedNormal; vT=normalMat
    like the in-game loadout screen. */
 const FRAG = `uniform sampler2D map,bump,warp,expo,illum; uniform samplerCube env;
 uniform vec3 tint,ptint,etint,itint,franges; uniform float mask,over,cut,fade,blend,unlit;
-uniform float hasBump,hasWarp,hasExpo,hasIllum,hasEnv,phong,pexp,pboost,albedo,baseMask,invMask,rim,rexp,rboost,rmask,half_,eye,selfi,eMask,eFres;
+uniform float hasBump,hasWarp,hasExpo,hasIllum,hasEnv,phong,pexp,pboost,albedo,baseMask,invMask,rim,rexp,rboost,rmask,half_,eye,selfi,eMask,eFres,efac; uniform vec3 sfres;
 varying vec2 vUv; varying vec3 vN,vV,vT,vB;
 vec3 ambient(vec3 n){ return mix(vec3(.17,.15,.15),vec3(.36,.40,.46),n.y*.5+.5)+vec3(.05,.045,.04)*max(n.z,0.); }
 vec3 ramp(float d){ float h=half_>0.? d*.5+.5 : max(d,0.); return hasWarp>0.? 2.*texture2D(warp,vec2(clamp(h,.004,.996),.5)).rgb : vec3(half_>0.?h*h:h); }
@@ -234,7 +236,7 @@ if(!gl_FrontFacing) n=-n;
 float nv=clamp(dot(n,v),0.,1.), f=1.-nv, f2=f*f;
 float fr=f2>.5? mix(franges.y,franges.z,2.*f2-1.) : mix(franges.x,franges.y,2.*f2);
 vec4 et=hasExpo>0.? texture2D(expo,vUv) : vec4(0.,1.,1.,1.);
-float ex=pexp>0.? pexp : hasExpo>0.? 1.+149.*et.r : 5., sm=mix(nt.a,t.a,baseMask); if(invMask>0.) sm=1.-sm;
+float ex=pexp>0.? pexp : hasExpo>0.? 1.+efac*et.r : 5., sm=mix(nt.a,t.a,baseMask); if(invMask>0.) sm=1.-sm;
 vec3 r=reflect(-v,n), diff=ambient(n), sp=vec3(0.), rl=vec3(0.);
 vec3 L[3]; L[0]=normalize(vec3(.5,.62,.6)); L[1]=normalize(vec3(-.85,.12,.35)); L[2]=normalize(vec3(-.35,.5,-.8));
 vec3 C[3]; C[0]=vec3(.98,.90,.78); C[1]=vec3(.13,.17,.23); C[2]=vec3(.30,.33,.38);
@@ -249,22 +251,24 @@ if(rim>0.) sp+=ambient(-v)*rboost*rf*clamp(n.y,0.,1.);
 o+=sp; }
 if(hasEnv!=0.){ vec3 e=hasEnv>0.? textureCube(env,vec3(-r.z,-r.x,r.y)).rgb : studio(r)*.6;
 o+=e*etint*(eMask>1.5? t.a : eMask>.5? nt.a : eMask<-.5? 1.-t.a : 1.)*mix(1.,phong>0.?fr:f2*f2*f,eFres); }
-if(selfi>0.) o=mix(o,c*itint,hasIllum>0.? texture2D(illum,vUv).rgb : vec3(t.a*(1.-mask)));
+if(selfi>0.) o=mix(o,c*itint,clamp(mix(sfres.x,sfres.y,pow(nv,sfres.z)),0.,1.)*(hasIllum>0.? texture2D(illum,vUv).rgb : vec3(t.a*(1.-mask))));
 if(eye>0.) o*=.82;
 gl_FragColor=vec4(o, blend>0.? t.a*fade : 1.); }
 #include <colorspace_fragment>
 }`;
 const NONE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); NONE.needsUpdate = true;
 const NOCUBE = new THREE.CubeTexture(Array.from({ length: 6 }, () => { const f = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); f.needsUpdate = true; return f; })); NOCUBE.needsUpdate = true;
-async function makeMaterial(name, dirs, eye, cap, paint, team) {
-  const v = await findVMT(name, dirs);
+async function makeMaterial(name, dirs, eye, cap, paint, team, skin) {
+  let v = await findVMT(name, dirs);
+  const wp = skin && v?.proxies?.weaponskin ? skin : null;
+  if (wp?.override) { const o = await findVMT(wp.override, ['']); if (o) v = o; }
   if (!v || v['$no_draw'] === '1') return null;
   const tex = (eye && v['$iris']) || v['$basetexture'];
   const on = k => Number(v[k]) > 0;
   const num = (k, d) => { const n = parseFloat(v[k]); return Number.isFinite(n) ? n : d; };
   const vec = (k, d) => { const c = v[k] && colour(v[k]); return new THREE.Vector3(...(c || (Array.isArray(d) ? d : [num(k, d), num(k, d), num(k, d)]))); };
   let map;
-  try { map = await loadVTF((tex || 'vgui/white').toLowerCase().replace(/\\/g, '/'), cap); }
+  try { map = wp ? wp.texture : await loadVTF((tex || 'vgui/white').toLowerCase().replace(/\\/g, '/'), cap); }
   catch (e) { if (!e.missing && !/unreadable|format/.test(e.message)) throw e; map = new THREE.DataTexture(new Uint8Array([150, 150, 150, 255]), 1, 1); map.needsUpdate = true; }
   const tinted = !!v.proxies?.itemtintcolor, sub = tinted && on('$blendtintbybasealpha');
   let tint = [1, 1, 1];
@@ -284,7 +288,7 @@ async function makeMaterial(name, dirs, eye, cap, paint, team) {
       ptint: vec('$phongtint', 1), franges: vec('$phongfresnelranges', [0, 0.5, 1]), baseMask: on('$basemapalphaphongmask') ? 1 : 0, invMask: on('$invertphongmask') ? 1 : 0,
       rim: on('$rimlight') ? 1 : 0, rexp: num('$rimlightexponent', 4), rboost: num('$rimlightboost', 1), rmask: on('$rimmask') ? 1 : 0,
       half_: on('$phong') || on('$halflambert') || eye ? 1 : 0, selfi: on('$selfillum') ? 1 : 0, itint: vec('$selfillumtint', 1), eye: eye ? 1 : 0,
-      etint: vec('$envmaptint', 1), eMask: on('$basealphaenvmapmask') ? -1 : on('$normalmapalphaenvmapmask') || on('$bumpmapalphaphongmask') ? 1 : 0, eFres: num('$envmapfresnel', 0),
+      etint: vec('$envmaptint', 1), eMask: on('$basealphaenvmapmask') ? -1 : on('$normalmapalphaenvmapmask') || on('$bumpmapalphaphongmask') ? 1 : 0, eFres: num('$envmapfresnel', 0), efac: num('$phongexponentfactor', 149), sfres: on('$selfillumfresnel') ? vec('$selfillumfresnelminmaxexp', [0, 1, 1]) : new THREE.Vector3(1, 1, 1),
     }).map(([k, value]) => [k, { value }])) });
   // Fine detail streams in afterwards, so the character shows up just as fast.
   const u = mat.uniforms, add = (key, slot, flag, cap, sharp = true) => {
@@ -311,9 +315,10 @@ class Actor {
     this.index = new Map(model.bones.map((b, k) => [b.name, k]));
     this.local = model.bones.map(b => new THREE.Matrix4().compose(b.pos, b.quat, new THREE.Vector3(1, 1, 1)));
   }
-  async build({ skin = 0, override, cap = 360000, paint, team }) {
+  async build({ skin = 0, override, cap = 360000, paint, team, wp, weapon, renderer }) {
+    if (wp) this.wp = await bake(renderer, wp, weapon, team, readVTF);
     const m = this.model, fam = m.skins[skin] || m.skins[0] || [], jobs = new Map();
-    const mat = (ref, eye) => { const name = m.textures[fam[ref] ?? ref], k = name + eye; if (!jobs.has(k)) jobs.set(k, makeMaterial(override || name, override ? [''] : m.dirs, eye, cap, paint, team)); return jobs.get(k); };
+    const mat = (ref, eye) => { const name = m.textures[fam[ref] ?? ref], k = name + eye; if (!jobs.has(k)) jobs.set(k, makeMaterial(override || name, override ? [''] : m.dirs, eye, cap, paint, team, this.wp)); return jobs.get(k); };
     for (const part of m.parts) part.models.forEach((meshes, n) => meshes.forEach(q => this.meshes.push({ ...q, part: part.name, n, mat: mat(q.ref, q.eye) })));
     await Promise.all(this.meshes.map(async q => {
       const material = await q.mat; if (!material) return;
@@ -332,7 +337,7 @@ class Actor {
       else M.copy(this.local[k]);
     });
   }
-  dispose() { this.group.removeFromParent(); this.skeleton.dispose(); for (const q of this.meshes) q.mesh?.material.dispose(); }
+  dispose() { this.group.removeFromParent(); this.skeleton.dispose(); this.wp?.dispose(); for (const q of this.meshes) q.mesh?.material.dispose(); }
 }
 
 /* ---------- idle poses ---------- */
@@ -390,7 +395,7 @@ export class Viewer {
     const sh = new THREE.Mesh(new THREE.PlaneGeometry(70, 70), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); sh.rotation.x = -Math.PI / 2; this.scene.add(sh);
     this.camera = new THREE.PerspectiveCamera(28, 1, 5, 800);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.12, minDistance: 40, maxDistance: 480, maxPolarAngle: 1.75, rotateSpeed: 0.8 });
+    Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.12, minDistance: 20, maxDistance: 480, maxPolarAngle: 1.75, rotateSpeed: 0.8 });
     this.actors = new Map(); this.pose = null; this.time = 0; this.still = matchMedia('(prefers-reduced-motion:reduce)').matches;
     this.view = 'body'; this.controls.addEventListener('start', () => { this.goal = null; });
     new ResizeObserver(() => this.resize()).observe(el); this.resize(); this.frame(true);
@@ -401,7 +406,24 @@ export class Viewer {
     const w = this.el.clientWidth, h = this.el.clientHeight; if (!w || !h) return;
     this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.frame(false); this.draw();
   }
-  frame(now, view = this.view) { // fit the whole body, or the head, whatever the screen shape
+  frameGun(now) { // side-on to whatever is in hand
+    const a = [...this.actors].find(([k, q]) => k[0] < 3 && k[1] === 'm' && q.held)?.[1]; if (!a) return this.frame(now, 'body');
+    this.view = 'gun'; this.draw(); this.root.updateMatrixWorld(true); const pts = [], p = new THREE.Vector3();
+    for (const { mesh } of a.meshes) if (mesh?.visible) { const n = mesh.geometry.attributes.position.count, step = Math.max(1, n / 250 | 0); for (let k = 0; k < n; k += step) pts.push(mesh.getVertexPosition(k, p).clone().applyMatrix4(mesh.matrixWorld)); }
+    if (!pts.length) return this.frame(now, 'body');
+    const mid = new THREE.Box3().setFromPoints(pts).getCenter(new THREE.Vector3());
+    let xx = 0, zz = 0, xz = 0; for (const q of pts) { const x = q.x - mid.x, z = q.z - mid.z; xx += x * x; zz += z * z; xz += x * z; }
+    const ang = 0.5 * Math.atan2(2 * xz, xx - zz), long = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang)), dir = new THREE.Vector3(long.z, 0, -long.x); if (dir.x > 0) dir.negate();
+    dir.addScaledVector(long, long.z > 0 ? 0.22 : -0.22); dir.y = 0.16; dir.normalize();
+    let wide = 0, high = 0; for (const q of pts) { wide = Math.max(wide, Math.abs((q.x - mid.x) * long.x + (q.z - mid.z) * long.z)); high = Math.max(high, Math.abs(q.y - mid.y)); }
+    const H = this.el.clientHeight || 1, padT = 66, padB = H > 480 ? 54 : 40, free = Math.max(80, H - padT - padB), f = Math.tan(this.camera.fov * Math.PI / 360) * 2;
+    const dist = Math.max(high * 2.3 / f * H / free, wide * 2.25 / f / this.camera.aspect, 62); mid.y += (padT - padB) / 2 / H * dist * f; this.camera.clearViewOffset();
+    this.goal = { t: mid, p: mid.clone().addScaledVector(dir, dist) };
+    if (now || this.still) { this.controls.target.copy(mid); this.camera.position.copy(this.goal.p); this.goal = null; this.controls.update(); }
+  }
+  frame(now, view = this.view) {
+    if (view === 'gun') return this.frameGun(now);
+    const fresh = now || this.view === 'gun'; // fit the whole body, or the head, whatever the screen shape
     this.view = view; const head = this.player?.index.get('bip_head'), top = head !== undefined ? this.player.bones[head].matrix.elements[14] : 68;
     const at = new THREE.Vector3();
     if (view === 'head' && head !== undefined) { this.root.updateMatrixWorld(); at.setFromMatrixPosition(this.player.bones[head].matrix); this.root.localToWorld(at); }
@@ -410,7 +432,7 @@ export class Viewer {
     const H = this.el.clientHeight || 1, padT = 66, padB = view === 'head' ? 20 : H > 480 ? 54 : 40, free = Math.max(80, H - padT - padB);
     const f = Math.tan(this.camera.fov * Math.PI / 360) * 2, dist = Math.max(high / f * H / free, wide / f / this.camera.aspect);
     const mid = y + (padT - padB) / 2 / H * dist * f;
-    const dir = now ? new THREE.Vector3(0.28, 0.06, 1).normalize() : this.camera.position.clone().sub(this.controls.target).normalize();
+    const dir = fresh ? new THREE.Vector3(0.28, 0.06, 1).normalize() : this.camera.position.clone().sub(this.controls.target).normalize();
     const t = new THREE.Vector3(at.x, mid, at.z);
     this.goal = { t, p: t.clone().addScaledVector(dir, dist) };
     const w = this.el.clientWidth; if (w && view === 'body') this.camera.setViewOffset(w, H, -0.07 * w, 0, w, H); else this.camera.clearViewOffset(); // guns point left
@@ -428,11 +450,11 @@ export class Viewer {
   async show(spec) {
     const turn = this.turn = (this.turn || 0) + 1, cls = FILE[spec.cls], pk = `player|${cls}|${spec.team}`; this.onBusy(true);
     const want = new Map(), failed = [];
-    const make = async (key, path, opts) => { const a = new Actor(await loadModel(path)); await a.build({ ...opts, team: spec.team }); a.key = key; return a; };
+    const make = async (key, path, opts) => { const a = new Actor(await loadModel(path)); await a.build({ ...opts, team: spec.team, renderer: this.renderer }); a.key = key; a.held = opts.held; return a; };
     const reuse = (slot, key) => { const a = this.actors.get(slot); return a?.key === key ? a : null; };
     const jobs = [(async () => { want.set('player', reuse('player', pk) || await make(pk, `models/player/${cls}.mdl`, { skin: spec.team, cap: 1500000 })); })()];
     for (const p of spec.pieces) {
-      const key = [p.path, p.skin, p.paint, p.override, spec.team].join('|');
+      const key = [p.path, p.skin, p.paint, p.override, spec.team, p.wp && Object.values(p.wp).join()].join('|');
       jobs.push((async () => { try { want.set(p.key, reuse(p.key, key) || await make(key, p.path, p)); } catch (e) { console.warn(p.path, e); if (!failed.includes(p.name)) failed.push(p.name); } })());
     }
     let pose = null;
@@ -443,7 +465,7 @@ export class Viewer {
     for (const a of this.actors.values()) if (!keep.has(a)) a.dispose();
     this.actors = want; this.player = want.get('player'); this.pose = pose;
     for (const a of want.values()) if (!a.group.parent) this.root.add(a.group);
-    this.player.bodygroups(spec.bodygroups); this.draw(); if (newPlayer) this.frame(true); this.onBusy(false); if (failed.length) this.onFail(failed);
+    this.player.bodygroups(spec.bodygroups); this.draw(); if (this.view === 'gun') this.frame(false); else if (newPlayer) this.frame(true); this.onBusy(false); if (failed.length) this.onFail(failed);
   }
   photo(bg) {
     const src = this.renderer.domElement; this.draw(); const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;

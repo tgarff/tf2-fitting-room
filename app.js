@@ -1,4 +1,5 @@
-import { Viewer } from './viewer.js?v=6';
+import { Viewer } from './viewer.js?v=10';
+import { paintList } from './paint.js?v=10';
 
 const IMG = 'https://tf2content.loadout.tf/materials/';
 const CLASS = ['Scout', 'Soldier', 'Pyro', 'Demoman', 'Heavy', 'Engineer', 'Medic', 'Sniper', 'Spy'];
@@ -46,11 +47,11 @@ function change(fn, said) {
 }
 function undo() { if (!past.length) return; st = JSON.parse(past.pop()); commit(); if (view) (view.kind === 'item' && !fit().on[view.n] ? closeSheet : view.kind === 'pick' ? () => { worn(); refreshPicks(); } : redraw)(); toast(''); }
 function commit() { store.set('state', st); draw(); render3d(); }
-function code() { const f = fit(); return `${KEY[st.cls]}-${st.team ? 'blu' : 'red'}-${f.held}-` + f.on.map(w => w ? [w.id, w.s, w.p ?? ''].join('.') : '').join('-'); }
+function code() { const f = fit(); return `${KEY[st.cls]}-${st.team ? 'blu' : 'red'}-${f.held}-` + f.on.map(w => w ? [w.id, w.s, w.wp ? `w${w.wp.paint}_${w.wp.wear}_${w.wp.seed}` : w.p ?? ''].join('.') : '').join('-'); }
 function decode(h) {
   const [c, t, held, ...on] = h.replace(/^#/, '').split('-'), cls = KEY.indexOf(c); if (cls < 0 || on.length !== 6) return false;
   st.cls = cls; st.team = t === 'blu' ? 1 : 0;
-  st.fits[cls] = { held: [0, 1, 2].includes(+held) ? +held : 2, on: on.map((x, n) => { const [id, s, p] = x.split('.'), g = byId.get(id); return g && g.c[cls] && slotOf(g, cls) === kind(n) ? { id, s: g.st[+s] ? +s : 0, ...(p && PAINTS[+p] ? { p: +p } : {}) } : null; }) };
+  st.fits[cls] = { held: [0, 1, 2].includes(+held) ? +held : 2, on: on.map((x, n) => { const [id, s, p] = x.split('.'), g = byId.get(id); return g && g.c[cls] && slotOf(g, cls) === kind(n) ? { id, s: g.st[+s] ? +s : 0, ...(p && PAINTS[+p] ? { p: +p } : {}), ...(g.wp && /^w\d+_[0-4]_\d+$/.test(p) ? { wp: Object.fromEntries(p.slice(1).split('_').map((x, k) => [['paint', 'wear', 'seed'][k], +x])) } : {}) } : null; }) };
   return true;
 }
 function wear(n, g) {
@@ -62,9 +63,15 @@ function wear(n, g) {
   if (was && !out.length) toast(`Swapped out ${short(byId.get(was.id).n)}`, 'Undo', undo);
   if (out.length) toast(`Took off ${out.join(' and ')}, which can't be worn with this`, 'Undo', undo);
 }
-const canPaint = () => fit().on.flatMap((w, n) => w && byId.get(w.id).p ? [n] : []);
+const WEAR = ['Factory New', 'Minimal Wear', 'Field-Tested', 'Well-Worn', 'Battle Scarred'];
+let war = [];
+const warName = w => war.find(p => p[0] === w?.wp?.paint)?.[1];
+const canPaint = () => fit().on.flatMap((w, n) => w && (byId.get(w.id).p || byId.get(w.id).wp) ? [n] : []);
 const css = p => p[2] ? `linear-gradient(90deg,#${p[1]} 50%,#${p[2]} 50%)` : '#' + p[1];
 const paints = w => `<div class="paints"><button class="paint no" data-paint="" aria-label="No paint" aria-pressed="${w.p == null}"></button>${PAINTS.map((p, k) => `<button class="paint" data-paint="${k}" aria-label="${esc(p[0])}" aria-pressed="${w.p === k}" style="background:${css(p)}"></button>`).join('')}</div>`;
+const warTile = (p, w) => `<button class="item war" data-war="${p[0]}" aria-pressed="${w.wp?.paint === p[0]}">${p[2] ? `<img src="https://steamcommunity-a.akamaihd.net/economy/image/${esc(p[2])}/128fx128f" alt="" loading="lazy" width="84" height="64">` : ''}<span>${esc(p[1])}</span></button>`;
+const warTop = w => w.wp ? `<h3>${esc(warName(w) || '')} <span>${WEAR[w.wp.wear]}</span></h3><div class="chips flush">${WEAR.map((n, k) => chip(n, w.wp.wear === k, `data-wear="${k}"`)).join('')}</div><div class="row"><button class="btn" data-shuffle>Shuffle pattern</button><button class="btn" data-nowar>Remove</button></div>` : '<h3>War paint</h3>';
+const warPanel = w => `<div id="wartop">${warTop(w)}</div><div class="find"><input id="wq" type="search" placeholder="Search war paints" aria-label="Search war paints" autocomplete="off" enterkeyhint="search"></div><div class="grid wide3" id="wars">${war.map(p => warTile(p, w)).join('')}</div>`;
 const takeOff = n => { const g = byId.get(fit().on[n].id); change(() => { fit().on[n] = null; }, `Removed ${short(g.n)}`); };
 
 /* ---------- 3D ---------- */
@@ -80,7 +87,7 @@ function render3d() {
     if (!w) return; const [g, s] = look(w); if (n < 3 && !g.w && n !== f.held && !s.x) return;
     const p = PAINTS[w.p], base = { name: short(g.n), paint: g.p && p ? '#' + (p[st.team + 1] || p[1]) : undefined, skin: st.team ? s.b ?? 0 : s.r ?? 0, override: s.mo };
     const main = path(g, s), shown = n > 2 || g.w || n === f.held;
-    if (main && shown) pieces.push({ ...base, key: n + 'm', path: main });
+    if (main && shown) pieces.push({ ...base, key: n + 'm', path: main, wp: g.wp ? w.wp : undefined, weapon: w.id, held: n === f.held });
     if (s.x && (shown || !/fob_/i.test(JSON.stringify(s.x)))) pieces.push({ ...base, key: n + 'x', path: (typeof s.x === 'string' ? s.x : Object.values(s.x)[0]).replace(/%s/g, FILE[st.cls]), override: undefined });
     if (s.am && shown) for (const [k, a] of Object.entries(typeof s.am === 'string' ? { a: s.am } : s.am)) { const q = typeof a === 'string' ? a : a?.model; if (q) pieces.push({ ...base, key: n + 'a' + k, path: q, override: undefined }); }
     if (shown) for (const [k, v] of Object.entries(s.bg || {})) bodygroups[k.toLowerCase()] = +v;
@@ -114,10 +121,14 @@ function openSheet(v) {
   view = v; $('#sheet').hidden = false; document.body.classList.add('open'); redraw(true);
 }
 function closeSheet(fromBack) {
-  if (!view) return; view = null; $('#sheet').hidden = true; $('#sheet').style.transform = ''; document.body.classList.remove('open');
+  if (!view) return; view = null; aim(); $('#sheet').hidden = true; $('#sheet').style.transform = ''; document.body.classList.remove('open');
   if (fromBack !== true && history.state?.sheet) history.back(); if (opener?.isConnected) opener.focus({ preventScroll: true });
 }
 const chip = (label, on, attr) => `<button class="chip" aria-pressed="${!!on}" ${attr}>${esc(label)}</button>`;
+function aim() { // look at the gun while choosing its war paint, then go back
+  if (!viewer) return; const gun = view?.kind === 'paint' && view.n < 3; if (gun !== (viewer.view === 'gun')) viewer.frame(false, gun ? 'gun' : 'body'); label();
+}
+const label = () => { $('#view').textContent = viewer?.view === 'body' ? 'Face' : 'Full body'; };
 function redraw(top) {
   const body = $('#sheet-body'), v = view; $('#back').hidden = !v.from; let title = '', html = '';
   if (v.kind === 'class') {
@@ -129,19 +140,20 @@ function redraw(top) {
   } else if (v.kind === 'item') {
     const w = fit().on[v.n]; if (!w) return closeSheet(); const [g] = look(w); title = short(g.n);
     html = `<div class="row">${v.n < 3 && !g.w ? `<button class="btn" data-hold ${fit().held === v.n ? 'disabled' : ''}>${fit().held === v.n ? 'In hand' : 'Hold'}</button>` : ''}<button class="btn main" data-swap>Change</button><button class="btn" data-off>Remove</button></div>`;
-    if (g.st.length > 1) html += `<h3>Style</h3><div class="styles">${g.st.map((s, k) => chip(s.n || `Style ${k + 1}`, k === w.s, `data-style="${k}"`)).join('')}</div>`;
+    if (g.st.length > 1) html += `<h3>Style</h3><div class="styles">${g.st.map((s, k) => chip(s.n || (k ? `Style ${k + 1}` : 'Regular'), k === w.s, `data-style="${k}"`)).join('')}</div>`;
+    if (g.wp) html += `<button class="btn wide" style="margin-top:0" data-warpaint>${w.wp ? `War paint: ${esc(warName(w) || '')}` : 'Add a war paint'}</button>`;
     if (g.p) html += `<h3>Paint <span>${esc(PAINTS[w.p]?.[0] || 'None')}</span></h3>${paints(w)}`;
     html += `<p style="margin-top:18px"><a href="https://wiki.teamfortress.com/wiki/${encodeURIComponent(g.n.replace(/ /g, '_'))}" target="_blank" rel="noopener">Read about it on the TF2 wiki</a></p>`;
   } else if (v.kind === 'filter') {
     title = 'Filter cosmetics';
     html = FILTERS.map(([k, label, opts], n) => `${label ? `${n ? '</div>' : ''}<h3>${label}</h3><div class="styles">` : ''}${opts().map(o => chip(o[1], filt[k] === o[0], `data-f="${k}" data-v="${o[0]}"`)).join('')}`).join('') + `</div><div class="foot"><button class="btn" data-unfilter ${active().length ? '' : 'disabled'}>Clear</button><button class="btn main" data-show>Show ${matches(v.from).length} items</button></div>`;
   } else if (v.kind === 'paint') {
-    title = 'Paint'; const L = canPaint();
-    if (!L.length) html = `<div class="none">${fit().on.slice(3).some(Boolean) ? "Nothing you're wearing can be painted." : 'Put on a cosmetic first.'}<br><button class="btn main" data-find>Show paintable cosmetics</button></div>`;
+    title = 'Paint'; const L = canPaint(), first = L.find(n => n > 2) ?? (L.includes(fit().held) ? fit().held : L[0]);
+    if (!L.length) html = `<div class="none">${fit().on.slice(3).some(Boolean) ? "Nothing you have on can be painted." : 'Put on a cosmetic first.'}<br><button class="btn main" data-find>Show paintable cosmetics</button></div>`;
     else {
-      if (!L.includes(v.n)) v.n = L.includes(v.want) ? v.want : L[0]; const w = fit().on[v.n];
-      html = `<div class="tabs">${L.map(n => { const [g, q] = look(fit().on[n]), p = PAINTS[fit().on[n].p]; return `<button data-tab="${n}" aria-pressed="${n === v.n}"><img src="${esc(icon(q))}" alt=""><span>${esc(short(g.n))}</span>${p ? `<i style="background:${css(p)}"></i>` : ''}</button>`; }).join('')}</div>
-        <h3>${esc(PAINTS[w.p]?.[0] || 'No paint')}</h3>${paints(w)}${L.length > 1 ? '<button class="btn wide" data-all>Use this color on everything</button>' : ''}`;
+      if (!L.includes(v.n)) v.n = L.includes(v.want) ? v.want : first; const w = fit().on[v.n];
+      html = `<div class="tabs">${L.map(n => { const [g, q] = look(fit().on[n]), p = PAINTS[fit().on[n].p]; return `<button data-tab="${n}" aria-pressed="${n === v.n}"><img src="${esc(icon(q))}" alt=""><span>${esc(short(g.n))}</span>${p && n > 2 ? `<i style="background:${css(p)}"></i>` : ''}</button>`; }).join('')}</div>
+        ${v.n < 3 ? warPanel(w) : `<h3>${esc(PAINTS[w.p]?.[0] || 'No paint')}</h3>${paints(w)}${L.filter(n => n > 2).length > 1 ? '<button class="btn wide" data-all>Use this color on everything</button>' : ''}`}`;
     }
   } else if (v.kind === 'menu') {
     title = 'Options';
@@ -151,9 +163,10 @@ function redraw(top) {
     html = L.length ? `<div class="list">${L.map((s, k) => `<div class="saved"><button data-load="${k}">${esc(s.name)}<small>${esc(s.what)}</small></button><button class="round flat" data-forget="${k}" aria-label="Delete ${esc(s.name)}"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>`).join('')}</div>` : '<p class="none">Nothing saved yet. Dress a class, then choose Save loadout in Options.</p>';
   } else if (v.kind === 'about') {
     title = 'About';
-    html = `<p>Fitting Room is an unofficial, phone-first way to try on Team Fortress 2 items.</p><p>Item data and 3D models load from <a href="https://loadout.tf" target="_blank" rel="noopener">loadout.tf</a>, made by Baldurstod. It also has unusual effects, war paints and taunts, which this version doesn't. You can <a href="https://patreon.com/loadout" target="_blank" rel="noopener">support its creator on Patreon</a>.</p><p>Not affiliated with loadout.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.</p>`;
+    html = `<p>Fitting Room is an unofficial, phone-first way to try on Team Fortress 2 items.</p><p>Item data and 3D models load from <a href="https://loadout.tf" target="_blank" rel="noopener">loadout.tf</a>, made by Baldurstod. It also has unusual effects and taunts, which this version doesn't. You can <a href="https://patreon.com/loadout" target="_blank" rel="noopener">support its creator on Patreon</a>.</p><p>Not affiliated with loadout.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.</p>`;
   }
-  $('#sheet-title').textContent = title; worn(); body.innerHTML = html; if (top) body.scrollTop = 0;
+  $('#sheet-title').textContent = title; worn(); aim(); body.innerHTML = html; if (top) body.scrollTop = 0;
+  if ($('#wq')) $('#wq').oninput = e => { const q = e.target.value.toLowerCase().trim(); document.querySelectorAll('#wars .item').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(q); }); };
   if (v.kind === 'pick') { results(); $('#q').oninput = e => { v.q = e.target.value; body.scrollTop = 0; results(); }; $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); }; }
 }
 /* the three cosmetic slots, shown above the list; the outlined one gets the next pick */
@@ -214,7 +227,7 @@ $('#class').onclick = () => openSheet({ kind: 'class' }); $('#menu').onclick = (
 $('#back').onclick = () => { view = view.from; redraw(true); };
 $('#worn').onclick = e => { const b = e.target.closest('button'); if (b) { view.n = +b.dataset.slot; worn(); refreshPicks(); } };
 $('#team').onclick = e => { const t = e.target.dataset.t; if (t !== undefined && +t !== st.team) change(() => { st.team = +t; }); };
-$('#view').onclick = e => { const v = viewer?.view === 'head' ? 'body' : 'head'; viewer?.frame(false, v); e.target.textContent = v === 'head' ? 'Full body' : 'Face'; };
+$('#view').onclick = e => { viewer?.frame(false, viewer.view === 'body' ? 'head' : 'body'); label(); };
 $('#dock').onclick = e => { const b = e.target.closest('.slot'); if (b) { const n = +b.dataset.n; openSheet({ kind: fit().on[n] ? 'item' : 'pick', n }); } };
 $('#sheet-body').addEventListener('scroll', e => { const b = e.target; if (b.scrollTop + b.clientHeight > b.scrollHeight - 700) more(); }, { passive: true });
 $('#sheet-body').onclick = e => {
@@ -235,10 +248,19 @@ $('#sheet-body').onclick = e => {
   else if ('hold' in d) { change(() => { f.held = v.n; }); redraw(); }
   else if ('swap' in d) openSheet({ kind: 'pick', n: v.n, from: v });
   else if ('off' in d) { closeSheet(); takeOff(v.n); }
-  else if (d.style) { change(() => { f.on[v.n].s = +d.style; }); redraw(); }
+  else if ('warpaint' in d) { if (f.held !== v.n) { f.held = v.n; commit(); } openSheet({ kind: 'paint', want: v.n, from: v }); }
+  else if (d.style) { change(() => { f.on[v.n].s = +d.style; if (+d.style) delete f.on[v.n].wp; }); redraw(); }
   else if ('paint' in d) { change(() => { if (d.paint) f.on[v.n].p = +d.paint; else delete f.on[v.n].p; }); redraw(); }
-  else if (d.tab) { v.n = +d.tab; redraw(); }
-  else if ('all' in d) { const p = f.on[v.n].p; change(() => { for (const n of canPaint()) if (p == null) delete f.on[n].p; else f.on[n].p = p; }); redraw(); }
+  else if (d.tab) { v.n = +d.tab; if (v.n < 3 && f.held !== v.n && !byId.get(f.on[v.n].id).w) { f.held = v.n; commit(); } redraw(true); }
+  else if (d.war || d.wear || 'shuffle' in d || 'nowar' in d) {
+    const n = v.n; change(() => {
+      const w = f.on[n]; f.held = n; if ('nowar' in d) { delete w.wp; return; }
+      w.s = 0; w.wp = { paint: d.war ? +d.war : w.wp.paint, wear: d.wear ? +d.wear : w.wp?.wear ?? 0, seed: 'shuffle' in d ? Math.random() * 1e9 | 0 : w.wp?.seed ?? 1 };
+    });
+    const top = $('#wartop .chips')?.scrollLeft; $('#wartop').innerHTML = warTop(fit().on[n]); if ($('#wartop .chips')) $('#wartop .chips').scrollLeft = top || 0;
+    document.querySelectorAll('#wars .item').forEach(b => b.setAttribute('aria-pressed', +b.dataset.war === fit().on[n].wp?.paint));
+  }
+  else if ('all' in d) { const p = f.on[v.n].p; change(() => { for (const n of canPaint().filter(n => n > 2)) if (p == null) delete f.on[n].p; else f.on[n].p = p; }); redraw(); }
   else if ('find' in d) { filt = { paint: 1 }; openSheet({ kind: 'pick', n: [3, 4, 5].find(n => !f.on[n]) ?? 5, from: v }); }
   else if (d.load) { const s = store.get('saved', [])[d.load]; closeSheet(); change(() => decode(s.code)); }
   else if (d.forget) { const L = store.get('saved', []), [gone] = L.splice(+d.forget, 1); store.set('saved', L); redraw(); toast(`Deleted ${gone.name}`, 'Undo', () => { const M = store.get('saved', []); M.splice(+d.forget, 0, gone); store.set('saved', M); if (view) redraw(); toast(''); }); }
@@ -267,7 +289,7 @@ try {
   });
 } catch (e) { console.error(e); toast("This browser can't show 3D, so you can only build and share loadouts here."); }
 try {
-  items = await (await fetch('items.json?v=6')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
+  items = await (await fetch('items.json?v=7')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
   const old = store.get('state'); if (old?.fits?.length === 9) { st = old; for (const f of st.fits) f.on = f.on.map(w => w && byId.has(w.id) ? w : null); }
   else {
     const STOCK = ['Scattergun,Pistol,Bat', 'Rocket Launcher,Shotgun,Shovel', 'Flame Thrower,Shotgun,Fire Axe', 'Grenade Launcher,Stickybomb Launcher,Bottle', 'Minigun,Shotgun,Fists', 'Shotgun,Pistol,Wrench', 'Syringe Gun,Medi Gun,Bonesaw', 'Sniper Rifle,SMG,Kukri', ',Revolver,Knife'];
@@ -275,5 +297,5 @@ try {
     const hat = items.find(g => g.n === 'Team Captain'); if (hat) st.fits[1].on[3] = { id: hat.id, s: 0 };
   }
   if (location.hash.length > 1 && decode(location.hash)) history.replaceState(null, '', location.pathname);
-  commit(); window.app = { viewer, random, get state() { return st; }, set(c) { st.cls = c; commit(); } };
+  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, get state() { return st; }, set(c) { st.cls = c; commit(); } };
 } catch (e) { console.error(e); toast("Couldn't load the item list.", 'Retry', () => location.reload()); }
