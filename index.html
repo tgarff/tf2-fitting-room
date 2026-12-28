@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fitting Room: try on TF2 loadouts</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="A phone-first way to try on Team Fortress 2 weapons and cosmetics in 3D. Unofficial fan tool.">
+<meta name="theme-color" content="#8f2f2c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Fitting Room">
+<link rel="icon" href="icon.svg"><link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://tf2content.loadout.tf" crossorigin>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body data-team="0">
+<main id="stage" aria-label="3D preview. Drag to turn, pinch to zoom."></main>
+<div id="busy" role="status" hidden><i></i><span>Loading model</span></div>
+<header>
+  <button id="class" aria-haspopup="dialog"><span id="class-name">Scout</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+  <div id="team" role="group" aria-label="Team"><button data-t="0">RED</button><button data-t="1">BLU</button></div>
+  <button id="menu" class="round" aria-label="More options" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/></svg></button>
+</header>
+<div id="tools">
+  <button id="undo" class="round" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+  <button id="view" class="pill">Face</button>
+</div>
+<nav id="dock" aria-label="Loadout"></nav>
+<section id="sheet" role="dialog" aria-labelledby="sheet-title" hidden>
+  <div id="grab"><b></b></div>
+  <div id="sheet-head"><button id="back" class="round flat" aria-label="Back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h2 id="sheet-title"></h2><button id="close" class="round flat" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div id="sheet-body"></div>
+</section>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>This page needs JavaScript to draw the 3D model.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

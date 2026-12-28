@@ -1,0 +1,228 @@
+import { Viewer } from './viewer.js';
+
+const IMG = 'https://tf2content.loadout.tf/materials/';
+const CLASS = ['Scout', 'Soldier', 'Pyro', 'Demoman', 'Heavy', 'Engineer', 'Medic', 'Sniper', 'Spy'];
+const FILE = ['scout', 'soldier', 'pyro', 'demo', 'heavy', 'engineer', 'medic', 'sniper', 'spy'];
+const KEY = ['scout', 'soldier', 'pyro', 'demoman', 'heavy', 'engineer', 'medic', 'sniper', 'spy'];
+const SLOTS = ['primary', 'secondary', 'melee', 'c1', 'c2', 'c3'], LABEL = ['Primary', 'Secondary', 'Melee', 'Cosmetic', 'Cosmetic', 'Cosmetic'];
+const PAINTS = `A Color Similar to Slate,2F4F4F|A Deep Commitment to Purple,7D4071|A Distinctive Lack of Hue,141414|A Mann's Mint,BCDDB3|After Eight,2D2D24|Aged Moustache Grey,7E7E7E|An Extraordinary Abundance of Tinge,E6E6E6|Australium Gold,E7B53B|Color No. 216-190-216,D8BED8|Dark Salmon Injustice,E9967A|Drably Olive,808000|Indubitably Green,729E42|Mann Co. Orange,CF7336|Muskelmannbraun,A57545|Noble Hatter's Violet,51384A|Peculiarly Drab Tincture,C5AF91|Pink as Hell,FF69B4|Radigan Conagher Brown,694D3A|The Bitter Taste of Defeat and Lime,32CD32|The Color of a Gentlemann's Business Pants,F0E68C|Ye Olde Rustic Colour,7C6C57|Zepheniah's Greed,424F3B|An Air of Debonair,654740,28394D|Balaclavas Are Forever,3B1F23,18233D|Cream Spirit,C36C2D,B88035|Operator's Overalls,483838,384248|Team Spirit,B8383B,5885A2|The Value of Teamwork,803020,256D8D|Waterlogged Lab Coat,A89A8C,839FA3`.split('|').map(p => p.split(','));
+const AREAS = [['Hats', ['hat', 'whole_head', 'pyro_head_replacement', 'demo_head_replacement']], ['Face', ['face', 'glasses', 'beard', 'lenses', 'head_skin', 'ears', 'soldier_cigar', 'medic_pipe']],
+  ['Outfits', ['shirt', 'spy_coat', 'soldier_coat', 'sniper_vest', 'sleeves', 'arms', 'zombie_body', 'arm_tattoos', 'demoman_collar', 'necklace', 'left_shoulder', 'right_shoulder']],
+  ['Back', ['back', 'medigun_backpack', 'scout_backpack', 'sniper_quiver', 'pyro_wings']], ['Legs', ['pants', 'feet', 'scout_pants', 'soldier_legs', 'sniper_legs']], ['Medals', ['medal']]];
+const CLASH = { glasses: ['face', 'lenses'], whole_head: ['hat', 'face', 'glasses'] };
+
+const $ = q => document.querySelector(q), esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('fr.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('fr.' + k, JSON.stringify(v)); } catch {} } };
+const fresh = () => ({ cls: 0, team: 0, fits: CLASS.map(() => ({ held: 2, on: [null, null, null, null, null, null] })) });
+
+let items = [], byId = new Map(), st = fresh(), past = [], view = null, viewer, opener;
+const fit = () => st.fits[st.cls];
+const slotOf = (g, c = st.cls) => { const v = g.c[c]; return typeof v === 'string' ? v : g.s; };
+const kind = n => n < 3 ? SLOTS[n] : 'cosmetic';
+const clash = (a, b) => a.e.some(x => b.e.some(y => x === y || CLASH[x]?.includes(y) || CLASH[y]?.includes(x)));
+const short = n => n.replace(/^The /, '');
+const icon = s => IMG + encodeURI(s.img) + '.png';
+const look = w => { const g = byId.get(w.id); return [g, g.st[w.s] || g.st[0]]; };
+
+/* ---------- state ---------- */
+function change(fn, said) {
+  past.push(JSON.stringify(st)); if (past.length > 60) past.shift();
+  fn(); commit(); if (said) toast(said, 'Undo', undo);
+}
+function undo() { if (!past.length) return; st = JSON.parse(past.pop()); commit(); if (view) (view.kind === 'item' && !fit().on[view.n] ? closeSheet : redraw)(); toast(''); }
+function commit() { store.set('state', st); draw(); render3d(); }
+function code() { const f = fit(); return `${KEY[st.cls]}-${st.team ? 'blu' : 'red'}-${f.held}-` + f.on.map(w => w ? [w.id, w.s, w.p ?? ''].join('.') : '').join('-'); }
+function decode(h) {
+  const [c, t, held, ...on] = h.replace(/^#/, '').split('-'), cls = KEY.indexOf(c); if (cls < 0 || on.length !== 6) return false;
+  st.cls = cls; st.team = t === 'blu' ? 1 : 0;
+  st.fits[cls] = { held: [0, 1, 2].includes(+held) ? +held : 2, on: on.map((x, n) => { const [id, s, p] = x.split('.'), g = byId.get(id); return g && g.c[cls] && slotOf(g, cls) === kind(n) ? { id, s: g.st[+s] ? +s : 0, ...(p && PAINTS[+p] ? { p: +p } : {}) } : null; }) };
+  return true;
+}
+function wear(n, g) {
+  const f = fit(), out = [];
+  change(() => {
+    if (n > 2) f.on.forEach((w, k) => { if (w && k > 2 && k !== n && (w.id === g.id || clash(byId.get(w.id), g))) { if (w.id !== g.id) out.push(short(byId.get(w.id).n)); f.on[k] = null; } });
+    f.on[n] = { id: g.id, s: 0 }; if (n < 3 && !g.w) f.held = n;
+  });
+  if (out.length) toast(`Took off ${out.join(' and ')}, which can't be worn with this`, 'Undo', undo);
+}
+const takeOff = n => { const g = byId.get(fit().on[n].id); change(() => { fit().on[n] = null; }, `Removed ${short(g.n)}`); };
+
+/* ---------- 3D ---------- */
+function path(g, s) {
+  const pc = s.pc, raw = pc ? pc[KEY[st.cls]] || pc.basename || s.m : s.m;
+  return raw ? raw.replace(/%s/g, FILE[st.cls]) : '';
+}
+function render3d() {
+  const f = fit(), bodygroups = {}, pieces = []; let pose = 'MELEE';
+  const held = f.on[f.held];
+  if (held) { const g = byId.get(held.id); pose = g.a && g.a !== 'FORCE_NOT_USED' ? g.a : slotOf(g).toUpperCase(); }
+  f.on.forEach((w, n) => {
+    if (!w) return; const [g, s] = look(w); if (n < 3 && !g.w && n !== f.held && !s.x) return;
+    const p = PAINTS[w.p], base = { name: short(g.n), paint: g.p && p ? '#' + (p[st.team + 1] || p[1]) : undefined, skin: st.team ? s.b ?? 0 : s.r ?? 0, override: s.mo };
+    const main = path(g, s), shown = n > 2 || g.w || n === f.held;
+    if (main && shown) pieces.push({ ...base, key: n + 'm', path: main });
+    if (s.x && (shown || !/botkiller/i.test(JSON.stringify(s.x)))) pieces.push({ ...base, key: n + 'x', path: (typeof s.x === 'string' ? s.x : Object.values(s.x)[0]).replace(/%s/g, FILE[st.cls]), override: undefined });
+    if (s.am && shown) for (const [k, a] of Object.entries(typeof s.am === 'string' ? { a: s.am } : s.am)) { const q = typeof a === 'string' ? a : a?.model; if (q) pieces.push({ ...base, key: n + 'a' + k, path: q, override: undefined }); }
+    if (shown) for (const [k, v] of Object.entries(s.bg || {})) bodygroups[k.toLowerCase()] = +v;
+  });
+  viewer?.show({ cls: st.cls, team: st.team, pose, bodygroups, pieces });
+}
+
+/* ---------- screen ---------- */
+const hanger = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>';
+function draw() {
+  document.body.dataset.team = st.team; $('meta[name=theme-color]').content = st.team ? '#47718f' : '#a63a35';
+  $('#class-name').textContent = CLASS[st.cls]; $('#undo').disabled = !past.length;
+  document.querySelectorAll('#team button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.t === st.team));
+  const f = fit();
+  $('#dock').innerHTML = f.on.map((w, n) => {
+    if (st.cls === 8 && !n) return ''; // Spy has no primary
+    if (!w) return `<button class="slot empty" data-n="${n}" aria-label="Add ${LABEL[n].toLowerCase()}"><span>${hanger}</span><em>${LABEL[n]}</em></button>`;
+    const [g, s] = look(w), h = n < 3 && n === f.held && !g.w;
+    return `<button class="slot${h ? ' held' : ''}" data-n="${n}" aria-label="${esc(LABEL[n] + ': ' + g.n + (h ? ', in hand' : ''))}"><span><img src="${esc(icon(s))}" alt="" loading="lazy"></span><em>${esc(short(g.n))}</em></button>`;
+  }).join('');
+}
+let timer;
+function toast(text, act, fn) {
+  clearTimeout(timer); const t = $('#toast'); t.innerHTML = ''; if (!text) return;
+  const d = document.createElement('div'), s = document.createElement('span'); s.textContent = text; d.append(s);
+  if (act) { const b = document.createElement('button'); b.textContent = act; b.onclick = fn; d.append(b); }
+  t.append(d); timer = setTimeout(() => { t.innerHTML = ''; }, 5000);
+}
+function openSheet(v) {
+  if (!view) { opener = document.activeElement; history.pushState({ sheet: 1 }, ''); }
+  view = v; $('#sheet').hidden = false; document.body.classList.add('open'); redraw(true);
+}
+function closeSheet(fromBack) {
+  if (!view) return; view = null; $('#sheet').hidden = true; $('#sheet').style.transform = ''; document.body.classList.remove('open');
+  if (fromBack !== true && history.state?.sheet) history.back(); if (opener?.isConnected) opener.focus({ preventScroll: true });
+}
+const chip = (label, on, attr) => `<button class="chip" aria-pressed="${!!on}" ${attr}>${esc(label)}</button>`;
+function redraw(top) {
+  const body = $('#sheet-body'), v = view; $('#back').hidden = !v.from; let title = '', html = '';
+  if (v.kind === 'class') {
+    title = 'Choose a class';
+    html = `<div class="classes">${CLASS.map((c, k) => { const n = st.fits[k].on.filter(Boolean).length; return `<button data-class="${k}" aria-pressed="${k === st.cls}">${c}<small>${n ? n + (n > 1 ? ' items' : ' item') : 'Empty'}</small></button>`; }).join('')}</div>`;
+  } else if (v.kind === 'pick') {
+    title = v.n < 3 ? `${LABEL[v.n]} weapon` : 'Cosmetics';
+    html = `<div class="find"><input id="q" type="search" placeholder="Search ${v.n < 3 ? 'weapons' : 'cosmetics'}" aria-label="Search" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(v.q || '')}">${v.n > 2 ? `<div class="chips">${['All', ...AREAS.map(a => a[0]), 'Paintable'].map(a => chip(a, (v.area || 'All') === a, `data-area="${a}"`)).join('')}</div>` : ''}</div><div class="grid" id="results"></div>`;
+  } else if (v.kind === 'item') {
+    const w = fit().on[v.n]; if (!w) return closeSheet(); const [g] = look(w); title = short(g.n);
+    html = `<div class="row">${v.n < 3 && !g.w ? `<button class="btn" data-hold ${fit().held === v.n ? 'disabled' : ''}>${fit().held === v.n ? 'In hand' : 'Hold'}</button>` : ''}<button class="btn main" data-swap>Change</button><button class="btn" data-off>Remove</button></div>`;
+    if (g.st.length > 1) html += `<h3>Style</h3><div class="styles">${g.st.map((s, k) => chip(s.n || `Style ${k + 1}`, k === w.s, `data-style="${k}"`)).join('')}</div>`;
+    if (g.p) html += `<h3>Paint <span>${esc(PAINTS[w.p]?.[0] || 'None')}</span></h3><div class="paints"><button class="paint no" data-paint="" aria-label="No paint" aria-pressed="${w.p == null}"></button>${PAINTS.map((p, k) => `<button class="paint" data-paint="${k}" aria-label="${esc(p[0])}" aria-pressed="${w.p === k}" style="background:${p[2] ? `linear-gradient(90deg,#${p[1]} 50%,#${p[2]} 50%)` : '#' + p[1]}"></button>`).join('')}</div>`;
+    html += `<p style="margin-top:18px"><a href="https://wiki.teamfortress.com/wiki/${encodeURIComponent(g.n.replace(/ /g, '_'))}" target="_blank" rel="noopener">Read about it on the TF2 wiki</a></p>`;
+  } else if (v.kind === 'menu') {
+    title = 'Options';
+    html = `<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo</button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
+  } else if (v.kind === 'saved') {
+    title = 'Saved loadouts'; const L = store.get('saved', []);
+    html = L.length ? `<div class="list">${L.map((s, k) => `<div class="saved"><button data-load="${k}">${esc(s.name)}<small>${esc(s.what)}</small></button><button class="round flat" data-forget="${k}" aria-label="Delete ${esc(s.name)}"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>`).join('')}</div>` : '<p class="none">Nothing saved yet. Dress a class, then choose Save loadout in Options.</p>';
+  } else if (v.kind === 'about') {
+    title = 'About';
+    html = `<p>Fitting Room is an unofficial, phone-first way to try on Team Fortress 2 items.</p><p>Item data and 3D models load from <a href="https://loadout.tf" target="_blank" rel="noopener">loadout.tf</a>, made by Baldurstod. It also has unusual effects, war paints and taunts, which this version doesn't. You can <a href="https://patreon.com/loadout" target="_blank" rel="noopener">support its creator on Patreon</a>.</p><p>Not affiliated with loadout.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.</p>`;
+  }
+  $('#sheet-title').textContent = title; body.innerHTML = html; if (top) body.scrollTop = 0;
+  if (v.kind === 'pick') { results(); $('#q').oninput = e => { v.q = e.target.value; body.scrollTop = 0; results(); }; $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); }; }
+}
+let shown = [], count = 0;
+function results() {
+  const v = view, words = (v.q || '').toLowerCase().split(/\s+/).filter(Boolean), area = v.area || 'All', set = AREAS.find(a => a[0] === area)?.[1];
+  shown = items.filter(g => g.c[st.cls] && slotOf(g) === kind(v.n) && words.every(w => g.find.includes(w))
+    && (v.n < 3 || (set ? g.e.some(e => set.includes(e)) : area === 'Paintable' ? g.p : words.length || !g.e.includes('medal'))));
+  if (words.length) { const q = words.join(' '); const r = g => short(g.n).toLowerCase().startsWith(q) ? 0 : 1; shown.sort((a, b) => r(a) - r(b)); }
+  count = 0; const R = $('#results'); R.innerHTML = '';
+  if (!shown.length) { R.outerHTML = `<div class="none" id="results">No ${v.n < 3 ? 'weapons' : 'cosmetics'} match for ${CLASS[st.cls]}.<br><button class="btn" data-reset>Clear search</button></div>`; return; }
+  if (R.className !== 'grid') R.className = 'grid'; more();
+}
+function more() {
+  if (view?.kind !== 'pick' || count >= shown.length) return; const f = fit(), n = view.n;
+  $('#results').insertAdjacentHTML('beforeend', shown.slice(count, count + 48).map(g => {
+    const on = f.on.some(w => w?.id === g.id), hit = n > 2 && !on && f.on.find((w, k) => w && k > 2 && k !== n && clash(byId.get(w.id), g));
+    return `<button class="item" data-id="${esc(g.id)}" aria-pressed="${on}"><img src="${esc(icon(g.st[0]))}" alt="" loading="lazy" width="72" height="72"><span>${esc(short(g.n))}</span>${hit ? `<small>Replaces ${esc(short(byId.get(hit.id).n))}</small>` : ''}</button>`;
+  }).join('')); count += 48;
+}
+const refreshPicks = () => { const top = $('#sheet-body').scrollTop, need = count; results(); while (count < need && count < shown.length) more(); $('#sheet-body').scrollTop = top; };
+
+/* ---------- actions ---------- */
+async function share() {
+  const url = location.href.split('#')[0] + '#' + code();
+  if (navigator.share) { try { await navigator.share({ title: `${CLASS[st.cls]} loadout`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { toast(url); }
+}
+async function photo() {
+  if (!viewer) return; const css = getComputedStyle(document.body), blob = await viewer.photo(css.getPropertyValue('--team').trim()), file = new File([blob], `${KEY[st.cls]}-loadout.png`, { type: 'image/png' });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000);
+}
+function random() {
+  const any = L => L[Math.random() * L.length | 0], pool = k => items.filter(g => g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal'));
+  change(() => {
+    const f = fit(), cos = pool('cosmetic'), on = SLOTS.slice(0, 3).map(k => { const g = any(pool(k)); return g ? { id: g.id, s: 0 } : null; }), got = [];
+    for (let k = 0; k < 200 && got.length < 3; k++) { const g = any(cos); if (!got.some(x => x === g || clash(x, g))) got.push(g); }
+    const p = Math.random() * PAINTS.length | 0; f.on = [...on, ...got.map(g => ({ id: g.id, s: 0, ...(g.p ? { p } : {}) }))];
+    const can = [0, 1, 2].filter(n => on[n] && !byId.get(on[n].id).w); f.held = any(can);
+  });
+}
+const act = {
+  share, photo() { closeSheet(); photo(); }, random() { closeSheet(); random(); },
+  save() { const L = store.get('saved', []), names = fit().on.filter(Boolean).map(w => short(byId.get(w.id).n)); if (!names.length) return toast('Add an item first');
+    const n = L.filter(s => s.code.startsWith(KEY[st.cls])).length + 1; L.unshift({ name: `${CLASS[st.cls]} ${n}`, what: names.join(', '), code: code() }); store.set('saved', L); redraw(); toast('Saved on this device'); },
+  saved() { openSheet({ kind: 'saved', from: view }); }, about() { openSheet({ kind: 'about', from: view }); },
+  clear() { closeSheet(); change(() => { fit().on = [null, null, null, null, null, null]; }, `Cleared ${CLASS[st.cls]}`); },
+};
+$('#class').onclick = () => openSheet({ kind: 'class' }); $('#menu').onclick = () => openSheet({ kind: 'menu' }); $('#undo').onclick = undo; $('#close').onclick = closeSheet;
+$('#back').onclick = () => { view = view.from; redraw(true); };
+$('#team').onclick = e => { const t = e.target.dataset.t; if (t !== undefined && +t !== st.team) change(() => { st.team = +t; }); };
+$('#view').onclick = e => { const v = viewer?.view === 'head' ? 'body' : 'head'; viewer?.frame(false, v); e.target.textContent = v === 'head' ? 'Full body' : 'Face'; };
+$('#dock').onclick = e => { const b = e.target.closest('.slot'); if (b) { const n = +b.dataset.n; openSheet({ kind: fit().on[n] ? 'item' : 'pick', n }); } };
+$('#sheet-body').addEventListener('scroll', e => { const b = e.target; if (b.scrollTop + b.clientHeight > b.scrollHeight - 700) more(); }, { passive: true });
+$('#sheet-body').onclick = e => {
+  const b = e.target.closest('button'); if (!b || !view) return; const d = b.dataset, v = view, f = fit();
+  if (d.class) { closeSheet(); if (+d.class !== st.cls) change(() => { st.cls = +d.class; }); }
+  else if (d.area) { v.area = d.area; b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); $('#sheet-body').scrollTop = 0; results(); }
+  else if ('reset' in d) { v.q = ''; v.area = ''; redraw(true); }
+  else if (d.id) { const at = f.on.findIndex(w => w?.id === d.id); $('#q').blur(); at >= 0 ? takeOff(at) : wear(v.n, byId.get(d.id)); refreshPicks(); }
+  else if ('hold' in d) { change(() => { f.held = v.n; }); redraw(); }
+  else if ('swap' in d) openSheet({ kind: 'pick', n: v.n, from: v });
+  else if ('off' in d) { closeSheet(); takeOff(v.n); }
+  else if (d.style) { change(() => { f.on[v.n].s = +d.style; }); redraw(); }
+  else if ('paint' in d) { change(() => { if (d.paint) f.on[v.n].p = +d.paint; else delete f.on[v.n].p; }); redraw(); }
+  else if (d.load) { const s = store.get('saved', [])[d.load]; closeSheet(); change(() => decode(s.code)); }
+  else if (d.forget) { const L = store.get('saved', []), [gone] = L.splice(+d.forget, 1); store.set('saved', L); redraw(); toast(`Deleted ${gone.name}`, 'Undo', () => { const M = store.get('saved', []); M.splice(+d.forget, 0, gone); store.set('saved', M); if (view) redraw(); toast(''); }); }
+  else if (d.do) act[d.do]();
+};
+addEventListener('popstate', () => { if (view) closeSheet(true); });
+addEventListener('hashchange', () => { if (items.length && location.hash.length > 1) { change(() => decode(location.hash)); history.replaceState(null, '', location.pathname); } });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+{ // swipe the sheet down to close it
+  let y0 = null, dy = 0; const S = $('#sheet');
+  for (const h of [$('#grab'), $('#sheet-head')]) {
+    h.addEventListener('pointerdown', e => { if (e.target.closest('button') || !matchMedia('(max-width:759px) and (orientation:portrait)').matches) return; y0 = e.clientY; dy = 0; h.setPointerCapture(e.pointerId); });
+    h.addEventListener('pointermove', e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); S.style.transform = `translateY(${dy}px)`; });
+    const end = () => { if (y0 === null) return; y0 = null; dy > 90 ? closeSheet() : S.style.transform = ''; };
+    h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+  }
+}
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
+
+/* ---------- start ---------- */
+let busy;
+try {
+  viewer = new Viewer($('#stage'), {
+    onBusy: b => { clearTimeout(busy); if (b) busy = setTimeout(() => { $('#busy').hidden = false; }, 250); else $('#busy').hidden = true; },
+    onFail: names => names ? toast(`Couldn't load ${names.join(' or ')} in 3D`) : toast("Couldn't load the character. Check your connection.", 'Retry', () => { toast(''); render3d(); }),
+  });
+} catch (e) { console.error(e); toast("This browser can't show 3D, so you can only build and share loadouts here."); }
+try {
+  items = await (await fetch('items.json')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
+  const old = store.get('state'); if (old?.fits?.length === 9) { st = old; for (const f of st.fits) f.on = f.on.map(w => w && byId.has(w.id) ? w : null); }
+  else {
+    const STOCK = ['Scattergun,Pistol,Bat', 'Rocket Launcher,Shotgun,Shovel', 'Flame Thrower,Shotgun,Fire Axe', 'Grenade Launcher,Stickybomb Launcher,Bottle', 'Minigun,Shotgun,Fists', 'Shotgun,Pistol,Wrench', 'Syringe Gun,Medi Gun,Bonesaw', 'Sniper Rifle,SMG,Kukri', ',Revolver,Knife'];
+    st.cls = 1; st.fits.forEach((f, c) => { STOCK[c].split(',').forEach((name, n) => { const g = items.find(g => short(g.n) === name && g.c[c] && slotOf(g, c) === kind(n)); if (g) f.on[n] = { id: g.id, s: 0 }; else if (name) console.warn('no stock', CLASS[c], name); }); f.held = c === 8 ? 2 : 0; });
+    const hat = items.find(g => g.n === 'Team Captain'); if (hat) st.fits[1].on[3] = { id: hat.id, s: 0 };
+  }
+  if (location.hash.length > 1 && decode(location.hash)) history.replaceState(null, '', location.pathname);
+  commit(); window.app = { viewer, random, get state() { return st; }, set(c) { st.cls = c; commit(); } };
+} catch (e) { console.error(e); toast("Couldn't load the item list.", 'Retry', () => location.reload()); }

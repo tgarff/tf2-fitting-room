@@ -1,0 +1,30 @@
+"""Trim loadout.tf's public item list to what this app needs. Usage: python3 build-items.py items_english.json > items.json"""
+import json,sys,re
+C=['scout','soldier','pyro','demoman','heavy','engineer','medic','sniper','spy']
+src=json.load(open(sys.argv[1]))['items'];G={}
+for key,v in src.items():
+    slot=v['item_slot'];slot='cosmetic' if slot in('misc','head','hat') else slot
+    if slot not in('cosmetic','primary','secondary','melee') or v.get('hide'):continue
+    if not(v.get('model_player') or v.get('model_player_per_class') or v.get('extra_wearable')):continue
+    if v.get('paintkit_proto_def_index'):continue
+    base=v.get('realname') or v['name'];d=v['defindex'].split('~')[0]
+    cl={str(C.index(c)):(s if s in('primary','secondary','melee') else 1) for c,s in v['used_by_classes'].items() if c in C}
+    if slot=='primary':cl.pop('8',None)  # Spy has no primary
+    if not cl:continue
+    st={'k':key,'m':v.get('model_player') or '','img':v['image_inventory'].lower()}
+    m=re.match(re.escape(base)+r'\s*\((.*)\)\s*$',v['name'])
+    st['n']=m.group(1).strip() if m else ''
+    for a,b in(('model_player_per_class','pc'),('player_bodygroups','bg'),('extra_wearable','x')):
+        if v.get(a):st[b]=v[a]
+    if v.get('skin_red'):st['r']=int(v['skin_red'])
+    if v.get('skin_blu') is not None:st['b']=int(v['skin_blu'])
+    if v.get('attached_models'):st['am']=v['attached_models']
+    if v.get('material_override'):st['mo']=v['material_override']
+    g=G.setdefault(d,{'id':d,'n':base,'t':v.get('item_type_name') or '','s':slot,'c':cl,'e':[r.lower() for r in v.get('equip_regions',[])],'st':[]})
+    if v.get('paintable'):g['p']=1
+    if v.get('anim_slot'):g['a']=v['anim_slot'].upper()
+    if v.get('item_class','').startswith('tf_wearable') and slot!='cosmetic':g['w']=1
+    if v.get('holiday_restriction'):g['h']=1
+    g['st'].append(st)
+L=sorted(G.values(),key=lambda g:g['n'].lower().removeprefix('the '))
+json.dump(L,sys.stdout,separators=(',',':'),ensure_ascii=False)
