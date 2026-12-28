@@ -26,6 +26,8 @@ for key,v in src.items():
     if v.get('skin_red'):st['r']=int(v['skin_red'])
     if v.get('skin_blu') is not None:st['b']=int(v['skin_blu'])
     if v.get('attached_models'):st['am']=v['attached_models']
+    if v.get('set_item_tint_rgb'):st['t']=['#%06x'%int(float(x)) for x in(v['set_item_tint_rgb'],v.get('set_item_tint_rgb_2') or v['set_item_tint_rgb'])]
+    if v.get('model_player_per_class_blue'):st['pr'],st['pb']=v.get('model_player_per_class_red'),v['model_player_per_class_blue']
     if v.get('material_override'):st['mo']=v['material_override']
     g=G.setdefault(d,{'id':d,'n':base,'t':v.get('item_type_name') or '','s':slot,'c':cl,'e':[r.lower() for r in v.get('equip_regions',[])],'st':[]})
     if v.get('paintable'):g['p']=1

@@ -88,7 +88,7 @@ const takeOff = n => { const g = byId.get(fit().on[n].id); change(() => { fit().
 
 /* ---------- 3D ---------- */
 function path(g, s) {
-  const pc = s.pc, raw = pc ? pc[KEY[st.cls]] || pc.basename || s.m : s.m;
+  const pc = (st.team ? s.pb : s.pr) || s.pc, raw = pc ? pc[KEY[st.cls]] || pc.basename || s.m : s.m;
   return raw ? raw.replace(/%s/g, FILE[st.cls]) : '';
 }
 function render3d() {
@@ -97,7 +97,8 @@ function render3d() {
   if (held) { const g = byId.get(held.id); pose = g.a && g.a !== 'FORCE_NOT_USED' ? g.a : slotOf(g).toUpperCase(); }
   f.on.forEach((w, n) => {
     if (!w) return; const [g, s] = look(w); if (n < 3 && !g.w && n !== f.held && !s.x) return;
-    const p = PAINTS[w.p], base = { name: short(g.n), paint: g.p && p ? '#' + (p[st.team + 1] || p[1]) : undefined, skin: st.team ? s.b ?? 0 : s.r ?? 0, override: s.mo };
+    const p = PAINTS[w.p], base = { name: short(g.n), paint: g.p && p ? '#' + (p[st.team + 1] || p[1]) : s.t?.[st.team], skin: st.team ? s.b ?? 1 : s.r ?? 0, // the game assumes BLU is skin 1
+      override: s.mo };
     const main = path(g, s), shown = n > 2 || g.w || n === f.held;
     if (main && shown) pieces.push({ ...base, key: n + 'm', path: main, wp: g.wp ? w.wp : undefined, weapon: w.id, held: n === f.held });
     if (s.x && (shown || !/fob_/i.test(JSON.stringify(s.x)))) pieces.push({ ...base, key: n + 'x', path: (typeof s.x === 'string' ? s.x : Object.values(s.x)[0]).replace(/%s/g, FILE[st.cls]), override: undefined });
@@ -374,7 +375,7 @@ try {
   });
 } catch (e) { console.error(e); toast("This browser can't show 3D, so you can only build and share loadouts here."); }
 try {
-  items = await (await fetch('items.json?v=17')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
+  items = await (await fetch('items.json?v=22')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
   const old = store.get('state'); if (old?.fits?.length === 9) { st = old; for (const f of st.fits) f.on = f.on.map(w => w && byId.has(w.id) ? w : null); }
   else {
     const STOCK = ['Scattergun,Pistol,Bat', 'Rocket Launcher,Shotgun,Shovel', 'Flame Thrower,Shotgun,Fire Axe', 'Grenade Launcher,Stickybomb Launcher,Bottle', 'Minigun,Shotgun,Fists', 'Shotgun,Pistol,Wrench', 'Syringe Gun,Medi Gun,Bonesaw', 'Sniper Rifle,SMG,Kukri', ',Revolver,Knife'];
