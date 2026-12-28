@@ -1,6 +1,11 @@
 """Trim loadout.tf's public item list to what this app needs. Usage: python3 build-items.py items_english.json > items.json"""
 import json,sys,re
 C=['scout','soldier','pyro','demoman','heavy','engineer','medic','sniper','spy']
+# Where an item with no equip region really sits, by its type (used only for random outfits)
+SITS={'Antlers':'hat','Horns':'hat','Hat':'hat','Hair':'hat','Lantern':'hat','Aura of Incorruptibility':'hat','Headphones':'hat','Bird Head':'whole_head','Bear Head':'whole_head','Dog Head':'whole_head',
+'Dragon Head':'whole_head','Robotic Head':'whole_head','Arcade Machine':'whole_head','Mask':'whole_head','Glasses':'glasses','Goggles':'glasses','Eyes':'glasses','Facial Hair':'beard','Wound':'head_skin',
+'Cosmetic Armor':'shirt','Apparel':'pants','Holster':'belt_misc','Tool Belt':'belt_misc','Electronic Device':'shirt','Candy Cane':'hat','Speaker':'back','Ring':'scout_hands'}
+SITS_ID={"Soldier's Stash":'hat','Trick Stabber':'hat','Tux':'right_shoulder','Wild Whip':'hat',"Free Mann's Fashion":'glasses'}
 # 2010-2012 Halloween items whose files carry no event name
 OLD_HALLOWEEN=set('277 287 289 290 291 570 571 575 576 578 579 580 869 917 919 920 921 922 924 925 935 936 937 938 941'.split())
 src=json.load(open(sys.argv[1]))['items'];G={}
@@ -39,6 +44,9 @@ for key,v in src.items():
             g['v']='w' if v['collection'][0]=='W' else 's';g['y']=int(v['collection'][9:11])
         if g.get('h') or d in OLD_HALLOWEEN:g['v']='h'
         if v.get('grade'):g['g']=v['grade'][0]
+        if not g['e']:
+            t=v.get('item_type_name') or '';n=v['name']
+            g['q']=v.get('equip_regions_bug') or ([SITS_ID[base]] if base in SITS_ID else ['whole_head'] if n.startswith('Romevision') and n.endswith('hat') else ['shirt','pants'] if n.startswith('Romevision') else [SITS[t]] if t in SITS else ['hat'])
     g['st'].append(st)
 L=sorted(G.values(),key=lambda g:g['n'].lower().removeprefix('the '))
 json.dump(L,sys.stdout,separators=(',',':'),ensure_ascii=False)

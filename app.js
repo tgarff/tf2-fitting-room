@@ -220,9 +220,22 @@ function splash(list) { // half the time one matching color, otherwise a differe
   const one = Math.random() < 0.5 ? Math.random() * PAINTS.length | 0 : null;
   for (const w of list) if (w && byId.get(w.id).p) w.p = one ?? (Math.random() * PAINTS.length | 0);
 }
+/* Random outfits are stricter than the game: never two items on the same part of the body. */
+const SPOT = {};
+for (const [spots, regions] of [['head eyes jaw ears', 'whole_head head_skin pyro_head_replacement demo_head_replacement'], ['head', 'hat sniper_headband heavy_hair engineer_hair'], ['eyes jaw', 'face'], ['eyes', 'glasses lenses demo_eyepatch'], ['jaw', 'beard soldier_cigar medic_pipe'],
+  ['body arms', 'shirt soldier_coat spy_coat sniper_vest zombie_body'], ['arms', 'sleeves arms arm_tattoos engineer_left_arm'], ['neck', 'necklace demoman_collar'], ['legs', 'pants scout_pants soldier_legs sniper_legs'], ['feet', 'feet'],
+  ['back', 'back medigun_backpack scout_backpack sniper_quiver pyro_wings engineer_wings scout_wings heavy_belt_back heavy_towel'], ['belt', 'belt_misc engineer_belt heavy_belt demo_belt heavy_hip medic_hip'],
+  ['pocket', 'engineer_pocket soldier_pocket sniper_pocket sniper_pocket_left heavy_pocket']]) for (const x of regions.split(' ')) SPOT[x] = spots.split(' ');
+const spotsOf = g => {
+  const set = new Set((g.q || g.e).flatMap(x => SPOT[x] || [x]));
+  // replacing the same built-in part (grenades, dog tags, backpack ...) overlaps too; most hats hide the default hat, so skip that
+  for (const s of g.st) for (const [k, v] of Object.entries(s.bg || {})) if (+v && !/^(hat|headphones|head)$/i.test(k)) set.add('part ' + k.toLowerCase());
+  return set;
+};
+const overlap = (a, b) => { const S = spotsOf(a); return clash(a, b) || [...spotsOf(b)].some(x => S.has(x)); };
 function threeCosmetics() {
   const cos = pool('cosmetic'), got = [];
-  for (let k = 0; k < 400 && got.length < 3; k++) { const g = any(cos); if (!got.some(x => x === g || clash(x, g))) got.push(g); }
+  for (let k = 0; k < 600 && got.length < 3; k++) { const g = any(cos); if (!got.some(x => x === g || overlap(x, g))) got.push(g); }
   const on = got.map(g => ({ id: g.id, s: Math.random() * g.st.length | 0 })); splash(on); while (on.length < 3) on.push(null); return on;
 }
 function roll() {
@@ -312,7 +325,7 @@ try {
   });
 } catch (e) { console.error(e); toast("This browser can't show 3D, so you can only build and share loadouts here."); }
 try {
-  items = await (await fetch('items.json?v=15')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
+  items = await (await fetch('items.json?v=17')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
   const old = store.get('state'); if (old?.fits?.length === 9) { st = old; for (const f of st.fits) f.on = f.on.map(w => w && byId.has(w.id) ? w : null); }
   else {
     const STOCK = ['Scattergun,Pistol,Bat', 'Rocket Launcher,Shotgun,Shovel', 'Flame Thrower,Shotgun,Fire Axe', 'Grenade Launcher,Stickybomb Launcher,Bottle', 'Minigun,Shotgun,Fists', 'Shotgun,Pistol,Wrench', 'Syringe Gun,Medi Gun,Bonesaw', 'Sniper Rifle,SMG,Kukri', ',Revolver,Knife'];
@@ -320,5 +333,5 @@ try {
     const hat = items.find(g => g.n === 'Team Captain'); if (hat) st.fits[1].on[3] = { id: hat.id, s: 0 };
   }
   if (location.hash.length > 1 && decode(location.hash)) history.replaceState(null, '', location.pathname);
-  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, roll, get state() { return st; }, set(c) { st.cls = c; commit(); } };
+  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, roll, overlap, spotsOf, get state() { return st; }, set(c) { st.cls = c; commit(); } };
 } catch (e) { console.error(e); toast("Couldn't load the item list.", 'Retry', () => location.reload()); }
