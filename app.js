@@ -1,4 +1,4 @@
-import { Viewer } from './viewer.js?v=2';
+import { Viewer } from './viewer.js?v=4';
 
 const IMG = 'https://tf2content.loadout.tf/materials/';
 const CLASS = ['Scout', 'Soldier', 'Pyro', 'Demoman', 'Heavy', 'Engineer', 'Medic', 'Sniper', 'Spy'];
@@ -29,7 +29,7 @@ function change(fn, said) {
   past.push(JSON.stringify(st)); if (past.length > 60) past.shift();
   fn(); commit(); if (said) toast(said, 'Undo', undo);
 }
-function undo() { if (!past.length) return; st = JSON.parse(past.pop()); commit(); if (view) (view.kind === 'item' && !fit().on[view.n] ? closeSheet : redraw)(); toast(''); }
+function undo() { if (!past.length) return; st = JSON.parse(past.pop()); commit(); if (view) (view.kind === 'item' && !fit().on[view.n] ? closeSheet : view.kind === 'pick' ? () => { worn(); refreshPicks(); } : redraw)(); toast(''); }
 function commit() { store.set('state', st); draw(); render3d(); }
 function code() { const f = fit(); return `${KEY[st.cls]}-${st.team ? 'blu' : 'red'}-${f.held}-` + f.on.map(w => w ? [w.id, w.s, w.p ?? ''].join('.') : '').join('-'); }
 function decode(h) {
@@ -47,6 +47,9 @@ function wear(n, g) {
   if (was && !out.length) toast(`Swapped out ${short(byId.get(was.id).n)}`, 'Undo', undo);
   if (out.length) toast(`Took off ${out.join(' and ')}, which can't be worn with this`, 'Undo', undo);
 }
+const canPaint = () => fit().on.flatMap((w, n) => w && byId.get(w.id).p ? [n] : []);
+const css = p => p[2] ? `linear-gradient(90deg,#${p[1]} 50%,#${p[2]} 50%)` : '#' + p[1];
+const paints = w => `<div class="paints"><button class="paint no" data-paint="" aria-label="No paint" aria-pressed="${w.p == null}"></button>${PAINTS.map((p, k) => `<button class="paint" data-paint="${k}" aria-label="${esc(p[0])}" aria-pressed="${w.p === k}" style="background:${css(p)}"></button>`).join('')}</div>`;
 const takeOff = n => { const g = byId.get(fit().on[n].id); change(() => { fit().on[n] = null; }, `Removed ${short(g.n)}`); };
 
 /* ---------- 3D ---------- */
@@ -81,7 +84,7 @@ function draw() {
     if (st.cls === 8 && !n) return ''; // Spy has no primary
     if (!w) return `<button class="slot empty" data-n="${n}" aria-label="Add ${LABEL[n].toLowerCase()}"><span>${hanger}</span><em>${LABEL[n]}</em></button>`;
     const [g, s] = look(w), h = n < 3 && n === f.held && !g.w;
-    return `<button class="slot${h ? ' held' : ''}" data-n="${n}" aria-label="${esc(LABEL[n] + ': ' + g.n + (h ? ', in hand' : ''))}"><span><img src="${esc(icon(s))}" alt="" loading="lazy"></span><em>${esc(short(g.n))}</em></button>`;
+    return `<button class="slot${h ? ' held' : ''}" data-n="${n}" aria-label="${esc(LABEL[n] + ': ' + g.n + (h ? ', in hand' : ''))}"><span><img src="${esc(icon(s))}" alt="" loading="lazy">${PAINTS[w.p] && g.p ? `<i style="background:${css(PAINTS[w.p])}"></i>` : ''}</span><em>${esc(short(g.n))}</em></button>`;
   }).join('');
 }
 let timer;
@@ -112,8 +115,16 @@ function redraw(top) {
     const w = fit().on[v.n]; if (!w) return closeSheet(); const [g] = look(w); title = short(g.n);
     html = `<div class="row">${v.n < 3 && !g.w ? `<button class="btn" data-hold ${fit().held === v.n ? 'disabled' : ''}>${fit().held === v.n ? 'In hand' : 'Hold'}</button>` : ''}<button class="btn main" data-swap>Change</button><button class="btn" data-off>Remove</button></div>`;
     if (g.st.length > 1) html += `<h3>Style</h3><div class="styles">${g.st.map((s, k) => chip(s.n || `Style ${k + 1}`, k === w.s, `data-style="${k}"`)).join('')}</div>`;
-    if (g.p) html += `<h3>Paint <span>${esc(PAINTS[w.p]?.[0] || 'None')}</span></h3><div class="paints"><button class="paint no" data-paint="" aria-label="No paint" aria-pressed="${w.p == null}"></button>${PAINTS.map((p, k) => `<button class="paint" data-paint="${k}" aria-label="${esc(p[0])}" aria-pressed="${w.p === k}" style="background:${p[2] ? `linear-gradient(90deg,#${p[1]} 50%,#${p[2]} 50%)` : '#' + p[1]}"></button>`).join('')}</div>`;
+    if (g.p) html += `<h3>Paint <span>${esc(PAINTS[w.p]?.[0] || 'None')}</span></h3>${paints(w)}`;
     html += `<p style="margin-top:18px"><a href="https://wiki.teamfortress.com/wiki/${encodeURIComponent(g.n.replace(/ /g, '_'))}" target="_blank" rel="noopener">Read about it on the TF2 wiki</a></p>`;
+  } else if (v.kind === 'paint') {
+    title = 'Paint'; const L = canPaint();
+    if (!L.length) html = `<div class="none">${fit().on.slice(3).some(Boolean) ? "Nothing you're wearing can be painted." : 'Put on a cosmetic first.'}<br><button class="btn main" data-find>Show paintable cosmetics</button></div>`;
+    else {
+      if (!L.includes(v.n)) v.n = L.includes(v.want) ? v.want : L[0]; const w = fit().on[v.n];
+      html = `<div class="tabs">${L.map(n => { const [g, q] = look(fit().on[n]), p = PAINTS[fit().on[n].p]; return `<button data-tab="${n}" aria-pressed="${n === v.n}"><img src="${esc(icon(q))}" alt=""><span>${esc(short(g.n))}</span>${p ? `<i style="background:${css(p)}"></i>` : ''}</button>`; }).join('')}</div>
+        <h3>${esc(PAINTS[w.p]?.[0] || 'No paint')}</h3>${paints(w)}${L.length > 1 ? '<button class="btn wide" data-all>Use this color on everything</button>' : ''}`;
+    }
   } else if (v.kind === 'menu') {
     title = 'Options';
     html = `<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo</button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
@@ -146,7 +157,7 @@ function more() {
   if (view?.kind !== 'pick' || count >= shown.length) return; const f = fit(), n = view.n;
   $('#results').insertAdjacentHTML('beforeend', shown.slice(count, count + 48).map(g => {
     const on = f.on.some(w => w?.id === g.id), hit = n > 2 && !on && f.on.find((w, k) => w && k > 2 && k !== n && clash(byId.get(w.id), g));
-    return `<button class="item" data-id="${esc(g.id)}" aria-pressed="${on}"><img src="${esc(icon(g.st[0]))}" alt="" loading="lazy" width="72" height="72"><span>${esc(short(g.n))}</span>${hit ? `<small>Replaces ${esc(short(byId.get(hit.id).n))}</small>` : ''}</button>`;
+    return `<button class="item" data-id="${esc(g.id)}" aria-pressed="${on}"><img src="${esc(icon(g.st[0]))}" alt="" loading="lazy" width="72" height="72"><span>${esc(short(g.n))}</span>${g.p && !on ? '<b class="tag" title="Can be painted"></b>' : ''}${hit ? `<small>Replaces ${esc(short(byId.get(hit.id).n))}</small>` : ''}</button>`;
   }).join('')); count += 48;
 }
 const refreshPicks = () => { const top = $('#sheet-body').scrollTop, need = count; results(); while (count < need && count < shown.length) more(); $('#sheet-body').scrollTop = top; };
@@ -178,7 +189,7 @@ const act = {
   saved() { openSheet({ kind: 'saved', from: view }); }, about() { openSheet({ kind: 'about', from: view }); },
   clear() { closeSheet(); change(() => { fit().on = [null, null, null, null, null, null]; }, `Cleared ${CLASS[st.cls]}`); },
 };
-$('#class').onclick = () => openSheet({ kind: 'class' }); $('#menu').onclick = () => openSheet({ kind: 'menu' }); $('#undo').onclick = undo; $('#close').onclick = closeSheet;
+$('#class').onclick = () => openSheet({ kind: 'class' }); $('#menu').onclick = () => openSheet({ kind: 'menu' }); $('#undo').onclick = undo; $('#paint').onclick = () => { if (view?.kind !== 'paint') openSheet({ kind: 'paint', want: view?.n, from: view?.kind === 'pick' || view?.kind === 'item' ? view : undefined }); }; $('#close').onclick = closeSheet;
 $('#back').onclick = () => { view = view.from; redraw(true); };
 $('#worn').onclick = e => { const b = e.target.closest('button'); if (b) { view.n = +b.dataset.slot; worn(); refreshPicks(); } };
 $('#team').onclick = e => { const t = e.target.dataset.t; if (t !== undefined && +t !== st.team) change(() => { st.team = +t; }); };
@@ -192,13 +203,17 @@ $('#sheet-body').onclick = e => {
   else if ('reset' in d) { v.q = ''; v.area = ''; redraw(true); }
   else if (d.id) { const at = f.on.findIndex(w => w?.id === d.id); $('#q').blur();
     if (at >= 0) { takeOff(at); if (v.n > 2) v.n = at; }
-    else { const add = v.n > 2 && !f.on[v.n]; wear(v.n, byId.get(d.id)); if (add) { const free = [3, 4, 5].find(n => !fit().on[n]); if (free) v.n = free; } }
-    worn(); refreshPicks(); }
+    else { toast(''); const add = v.n > 2 && !f.on[v.n]; wear(v.n, byId.get(d.id)); if (add) { const free = [3, 4, 5].find(n => !fit().on[n]); if (free) v.n = free; } }
+    worn(); refreshPicks();
+    if (at < 0 && byId.get(d.id).p && !$('#toast').textContent) toast(`${short(byId.get(d.id).n)} can be painted`, 'Paint', () => { toast(''); openSheet({ kind: 'paint', want: fit().on.findIndex(w => w?.id === d.id), from: v }); }); }
   else if ('hold' in d) { change(() => { f.held = v.n; }); redraw(); }
   else if ('swap' in d) openSheet({ kind: 'pick', n: v.n, from: v });
   else if ('off' in d) { closeSheet(); takeOff(v.n); }
   else if (d.style) { change(() => { f.on[v.n].s = +d.style; }); redraw(); }
   else if ('paint' in d) { change(() => { if (d.paint) f.on[v.n].p = +d.paint; else delete f.on[v.n].p; }); redraw(); }
+  else if (d.tab) { v.n = +d.tab; redraw(); }
+  else if ('all' in d) { const p = f.on[v.n].p; change(() => { for (const n of canPaint()) if (p == null) delete f.on[n].p; else f.on[n].p = p; }); redraw(); }
+  else if ('find' in d) openSheet({ kind: 'pick', n: [3, 4, 5].find(n => !f.on[n]) ?? 5, area: 'Paintable', from: v });
   else if (d.load) { const s = store.get('saved', [])[d.load]; closeSheet(); change(() => decode(s.code)); }
   else if (d.forget) { const L = store.get('saved', []), [gone] = L.splice(+d.forget, 1); store.set('saved', L); redraw(); toast(`Deleted ${gone.name}`, 'Undo', () => { const M = store.get('saved', []); M.splice(+d.forget, 0, gone); store.set('saved', M); if (view) redraw(); toast(''); }); }
   else if (d.do) act[d.do]();

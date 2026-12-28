@@ -201,9 +201,9 @@ void main(){ vUv=uv;
 #include <begin_vertex>
 #include <skinning_vertex>
 vec4 mv=modelViewMatrix*vec4(transformed,1.); vN=transformedNormal; vV=-mv.xyz; gl_Position=projectionMatrix*mv; }`;
-const FRAG = `uniform sampler2D map; uniform vec3 tint,rim; uniform float mask,cut,glow,fade,blend,gold; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+const FRAG = `uniform sampler2D map; uniform vec3 tint,rim; uniform float mask,cut,glow,fade,blend,gold,over; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
 void main(){ vec4 t=texture2D(map,vUv); if(cut>0.&&t.a<cut) discard;
-vec3 c=mix(t.rgb*tint, mix(t.rgb,t.rgb*tint,t.a), mask);
+vec3 c=mix(t.rgb*tint, mix(t.rgb,mix(t.rgb*tint,tint,over),t.a), mask);
 vec3 n=normalize(vN)*(gl_FrontFacing?1.:-1.), v=normalize(vV);
 float key=pow(dot(n,normalize(vec3(.45,.6,.7)))*.5+.5,1.7), fill=pow(dot(n,normalize(vec3(-.8,.1,.4)))*.5+.5,2.);
 vec3 light=vec3(1.,.95,.87)*key*1.45+rim*fill*.45+vec3(.2,.21,.24);
@@ -233,7 +233,7 @@ async function makeMaterial(name, dirs, eye, cap, paint, team) {
   const additive = on('$additive'), blend = on('$translucent') || additive;
   const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, transparent: blend, depthWrite: !blend,
     side: on('$nocull') ? THREE.DoubleSide : THREE.FrontSide, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    uniforms: { map: { value: map }, tint: { value: new THREE.Vector3(...tint) }, rim: { value: RIM[team] }, mask: { value: sub ? 1 : 0 },
+    uniforms: { map: { value: map }, tint: { value: new THREE.Vector3(...tint) }, rim: { value: RIM[team] }, mask: { value: sub ? 1 : 0 }, over: { value: sub ? Number(v['$blendtintcoloroverbase']) || 0 : 0 },
       cut: { value: on('$alphatest') ? Number(v['$alphatestreference']) || 0.5 : 0 }, glow: { value: on('$selfillum') && !sub ? 0.35 : /unlit/.test(v.shader) ? 1 : 0 },
       fade: { value: Number(v['$alpha']) || 1 }, blend: { value: blend ? 1 : 0 }, gold: { value: /gold|australium|saxxy/i.test(name + ' ' + tex) && v['$envmap'] ? 1 : 0 } } });
   mat.userData.paintable = tinted;
