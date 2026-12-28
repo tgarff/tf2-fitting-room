@@ -1,4 +1,4 @@
-import { Viewer } from './viewer.js?v=10';
+import { Viewer } from './viewer.js?v=19';
 import { paintList } from './paint.js?v=10';
 
 const IMG = 'https://tf2content.loadout.tf/materials/';
@@ -161,7 +161,10 @@ function redraw(top) {
     }
   } else if (v.kind === 'menu') {
     title = 'Options';
-    html = `${spookyBox()}<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo</button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
+    html = `${spookyBox()}<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo<small>With a list of what you have on</small></button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
+  } else if (v.kind === 'photo') {
+    title = 'Photo';
+    html = `<div class="chips flush">${[['card', 'With item list'], ['plain', 'Character only'], ['clear', 'No background']].map(([k, l]) => chip(l, v.style === k, `data-shot="${k}"`)).join('')}</div><div class="shot"><img id="shot" alt="Preview of your photo"></div><div class="foot"><button class="btn main" id="save" data-save disabled>Save or share</button></div>`;
   } else if (v.kind === 'saved') {
     title = 'Saved loadouts'; const L = store.get('saved', []);
     html = L.length ? `<div class="list">${L.map((s, k) => `<div class="saved"><button data-load="${k}">${esc(s.name)}<small>${esc(s.what)}</small></button><button class="round flat" data-forget="${k}" aria-label="Delete ${esc(s.name)}"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>`).join('')}</div>` : '<p class="none">Nothing saved yet. Dress a class, then choose Save loadout in Options.</p>';
@@ -170,6 +173,7 @@ function redraw(top) {
     html = `<p>Fitting Room is an unofficial, phone-first way to try on Team Fortress 2 items.</p><p>Item data and 3D models load from <a href="https://loadout.tf" target="_blank" rel="noopener">loadout.tf</a>, made by Baldurstod. It also has unusual effects and taunts, which this version doesn't. You can <a href="https://patreon.com/loadout" target="_blank" rel="noopener">support its creator on Patreon</a>.</p><p>Not affiliated with loadout.tf or Valve. Team Fortress 2 and its artwork belong to Valve Corporation.</p>`;
   }
   $('#sheet-title').textContent = title; worn(); aim(); body.innerHTML = html; if (top) body.scrollTop = 0;
+  if (v.kind === 'photo') showPhoto(v.style);
   if ($('#wq')) $('#wq').oninput = e => { const q = e.target.value.toLowerCase().trim(); document.querySelectorAll('#wars .item').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(q); }); };
   if (v.kind === 'pick') { results(); $('#q').oninput = e => { v.q = e.target.value; body.scrollTop = 0; results(); }; $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); }; }
 }
@@ -209,10 +213,55 @@ async function share() {
   if (navigator.share) { try { await navigator.share({ title: `${CLASS[st.cls]} loadout`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { toast(url); }
 }
-async function photo() {
-  if (!viewer) return; const css = getComputedStyle(document.body), blob = await viewer.photo(css.getPropertyValue('--team').trim()), file = new File([blob], `${KEY[st.cls]}-loadout.png`, { type: 'image/png' });
-  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000);
+/* ---------- photo ---------- */
+const picture = async url => { try { const r = await fetch(url + '?photo'); return r.ok ? await createImageBitmap(await r.blob()) : null; } catch { return null; } };
+const toBlob = c => new Promise(r => c.toBlob(r, 'image/png'));
+function backdrop(g, w, h) {
+  const css = getComputedStyle(document.body), v = k => css.getPropertyValue(k).trim(), R = g.createRadialGradient(w / 2, h * 0.42, 0, w / 2, h * 0.42, h * 0.75);
+  R.addColorStop(0, v('--lit')); R.addColorStop(0.55, v('--team')); R.addColorStop(1, v('--deep')); g.fillStyle = R; g.fillRect(0, 0, w, h);
+}
+function worded(g, text, x, y, wide, lines, step) { // wrap, and shorten what still does not fit
+  const out = []; let line = '';
+  for (const w of text.split(' ')) { const t = line ? line + ' ' + w : w; if (line && g.measureText(t).width > wide) { out.push(line); line = w; } else line = t; }
+  out.push(line); if (out.length > lines) out.splice(lines - 1, 99, out.slice(lines - 1).join(' '));
+  out.forEach((t, k) => { while (t.length > 1 && g.measureText(t).width > wide) t = t.replace(/\u2026$/, '').slice(0, -1).trimEnd() + '\u2026'; g.fillText(t, x, y + k * step); }); return out.length;
+}
+async function makePhoto(style) {
+  if (style === 'clear') return toBlob(viewer.snap(1600, 2000, { shadow: false }));
+  const W = 1080, H = 1350, c = document.createElement('canvas'), g = c.getContext('2d'); c.width = W; c.height = H;
+  if (style === 'plain') { backdrop(g, W, H); g.drawImage(viewer.snap(W, H, { top: 40, bottom: 50 }), 0, 0); return toBlob(c); }
+  const f = fit(), row = w => { if (!w) return null; const [q, s] = look(w), p = q.p && PAINTS[w.p]; return { name: q.n, img: icon(s), dot: p, note: w.wp && q.wp ? `${warName(w) || 'War paint'}, ${WEAR[w.wp.wear]}` : p ? p[0] : q.st.length > 1 && s.n ? s.n : '' }; };
+  let left = f.on.slice(0, 3).map(row).filter(Boolean), right = f.on.slice(3).map(row).filter(Boolean);
+  if (!left.length || !right.length) { const all = [...left, ...right], half = Math.ceil(all.length / 2); left = all.slice(0, half); right = all.slice(half); }
+  const rows = Math.max(left.length, right.length), step = 134, panel = rows ? rows * step + 44 : 0, stage = H - panel;
+  const [pics] = await Promise.all([Promise.all([...left, ...right].map(x => picture(x.img))), document.fonts?.load("800 60px Archivo").catch(() => {}), document.fonts?.load("600 30px Archivo").catch(() => {})]);
+  backdrop(g, W, stage); g.drawImage(viewer.snap(W, stage, { top: 122, bottom: 34 }), 0, 0);
+  g.fillStyle = '#fff'; g.textBaseline = 'alphabetic'; if ('fontStretch' in g) g.fontStretch = 'condensed'; g.font = '800 76px Archivo, sans-serif'; g.fillText(CLASS[st.cls], 44, 98);
+  g.fillStyle = '#fbf4e9'; g.fillRect(0, stage, W, panel);
+  [left, right].forEach((col, side) => col.forEach((x, k) => {
+    const X = side ? 556 : 36, Y = stage + 22 + k * step, wide = 368, pic = pics[side ? left.length + k : k];
+    g.fillStyle = '#efe4d3'; g.beginPath(); g.roundRect ? g.roundRect(X, Y + 7, 120, 120, 22) : g.rect(X, Y + 7, 120, 120); g.fill();
+    if (pic) { const m = 104 / Math.max(pic.width, pic.height); g.drawImage(pic, X + 60 - pic.width * m / 2, Y + 67 - pic.height * m / 2, pic.width * m, pic.height * m); }
+    if ('fontStretch' in g) g.fontStretch = 'semi-condensed'; g.fillStyle = '#2b211d'; g.font = '700 32px Archivo, sans-serif';
+    const probe = g.measureText(x.name).width > wide ? 2 : 1, high = probe * 36 + (x.note ? 34 : 0), top = Y + 67 - high / 2;
+    const n = worded(g, x.name, X + 138, top + 28, wide, 2, 36), ny = top + n * 36 + 24; if (!x.note) return;
+    let nx = X + 138; if (x.dot) { const d = x.dot; g.save(); g.beginPath(); g.arc(nx + 12, ny - 9, 12, 0, 7); g.clip(); g.fillStyle = '#' + d[1]; g.fillRect(nx, ny - 21, 12, 24); g.fillStyle = '#' + (d[2] || d[1]); g.fillRect(nx + 12, ny - 21, 12, 24); g.restore(); nx += 34; }
+    g.fillStyle = '#6d5c53'; g.font = '500 25px Archivo, sans-serif'; worded(g, x.note, nx, ny, wide - (nx - X - 138), 1, 30);
+  }));
+  return toBlob(c);
+}
+let shot = null;
+async function showPhoto(style) {
+  const v = view; if (v?.kind !== 'photo') return; v.style = style; shot = null; $('#save')?.setAttribute('disabled', ''); const turn = v.turn = (v.turn || 0) + 1;
+  let blob = null; try { blob = await makePhoto(style); } catch (e) { console.error(e); }
+  if (view !== v || v.turn !== turn) return; if (!blob) return toast("Couldn't make the photo. Try again once the model has loaded.");
+  shot = new File([blob], `${KEY[st.cls]}-loadout.png`, { type: 'image/png' }); const img = $('#shot'), old = img.src; img.src = URL.createObjectURL(blob); if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+  img.className = style; $('#save').removeAttribute('disabled');
+}
+async function savePhoto() {
+  if (!shot) return;
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [shot] })) { try { await navigator.share({ files: [shot] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(shot); a.download = shot.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000);
 }
 const any = L => L[Math.random() * L.length | 0];
 const pool = k => items.filter(g => !isSpooky(g) && g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal')) /* random picks never use Halloween-only items */;
@@ -251,7 +300,7 @@ function random() {
   });
 }
 const act = {
-  share, photo() { closeSheet(); photo(); }, random() { closeSheet(); random(); },
+  share, photo() { if (viewer?.player) openSheet({ kind: 'photo', from: view, style: 'card' }); else toast('Wait for the model to load first'); }, random() { closeSheet(); random(); },
   save() { const L = store.get('saved', []), names = fit().on.filter(Boolean).map(w => short(byId.get(w.id).n)); if (!names.length) return toast('Add an item first');
     const n = L.filter(s => s.code.startsWith(KEY[st.cls])).length + 1; L.unshift({ name: `${CLASS[st.cls]} ${n}`, what: names.join(', '), code: code() }); store.set('saved', L); redraw(); toast('Saved on this device'); },
   saved() { openSheet({ kind: 'saved', from: view }); }, about() { openSheet({ kind: 'about', from: view }); },
@@ -269,6 +318,8 @@ $('#sheet-body').onclick = e => {
   if (d.class) { closeSheet(); if (+d.class !== st.cls) change(() => { st.cls = +d.class; }); }
   else if (d.area) { v.area = d.area; b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); $('#sheet-body').scrollTop = 0; results(); }
   else if ('reset' in d) { v.q = ''; v.area = ''; filt = {}; redraw(true); }
+  else if (d.shot) { b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); showPhoto(d.shot); }
+  else if ('save' in d) savePhoto();
   else if ('hwon' in d) { setSpooky(true); refreshPicks(); }
   else if ('filters' in d) openSheet({ kind: 'filter', from: v });
   else if (d.f) { const top = $('#sheet-body').scrollTop, val = isNaN(d.v) ? d.v : +d.v; if (filt[d.f] === val) delete filt[d.f]; else { filt[d.f] = val; if (d.f === 'spooky') setSpooky(true); } redraw(); $('#sheet-body').scrollTop = top; }

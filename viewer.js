@@ -392,7 +392,7 @@ export class Viewer {
     this.scene = new THREE.Scene(); this.root = new THREE.Group(); this.root.rotation.set(-Math.PI / 2, 0, -Math.PI / 2); this.scene.add(this.root);
     const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
     r.addColorStop(0, 'rgba(0,0,0,.55)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128);
-    const sh = new THREE.Mesh(new THREE.PlaneGeometry(70, 70), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); sh.rotation.x = -Math.PI / 2; this.scene.add(sh);
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(70, 70), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); sh.rotation.x = -Math.PI / 2; this.scene.add(sh); this.shadow = sh;
     this.camera = new THREE.PerspectiveCamera(28, 1, 5, 800);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.12, minDistance: 20, maxDistance: 480, maxPolarAngle: 1.75, rotateSpeed: 0.8 });
@@ -467,8 +467,24 @@ export class Viewer {
     for (const a of want.values()) if (!a.group.parent) this.root.add(a.group);
     this.player.bodygroups(spec.bodygroups); this.draw(); if (this.view === 'gun') this.frame(false); else if (newPlayer) this.frame(true); this.onBusy(false); if (failed.length) this.onFail(failed);
   }
-  photo(bg) {
-    const src = this.renderer.domElement; this.draw(); const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
-    const g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0); return new Promise(r => c.toBlob(r, 'image/png'));
+  /** The character alone on a clear background, fitted to w x h from the current angle. */
+  snap(w, h, { shadow = true, top = 24, bottom = 24 } = {}) {
+    const cam = new THREE.PerspectiveCamera(this.camera.fov, w / (h - top - bottom), 1, 2000), dir = this.camera.position.clone().sub(this.controls.target).normalize(), f = Math.tan(cam.fov * Math.PI / 360);
+    this.draw(); this.root.updateMatrixWorld(true);
+    const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right), pts = [], p = new THREE.Vector3();
+    for (const a of this.actors.values()) for (const { mesh } of a.meshes) if (mesh?.visible) { const n = mesh.geometry.attributes.position.count, step = Math.max(1, n / 200 | 0); for (let k = 0; k < n; k += step) { mesh.getVertexPosition(k, p).applyMatrix4(mesh.matrixWorld); pts.push([p.dot(right), p.dot(up), p.dot(dir)]); } }
+    if (!pts.length) return null;
+    // grow the distance until every point is inside the frame, then center what is seen
+    let cx = 0, cy = 0, dist = 60; const span = k => { let a = 1e9, b = -1e9; for (const q of pts) { a = Math.min(a, q[k]); b = Math.max(b, q[k]); } return [a, b]; };
+    const [x0, x1] = span(0), [y0, y1] = span(1); cx = (x0 + x1) / 2; cy = (y0 + y1) / 2;
+    for (let pass = 0; pass < 3; pass++) {
+      dist = 0; for (const [x, y, z] of pts) dist = Math.max(dist, z + Math.abs(y - cy) / f * 1.05, z + Math.abs(x - cx) / f / cam.aspect * 1.05);
+      let l = 1e9, r = -1e9, t = -1e9, b = 1e9; for (const [x, y, z] of pts) { const d = dist - z; l = Math.min(l, (x - cx) / d); r = Math.max(r, (x - cx) / d); t = Math.max(t, (y - cy) / d); b = Math.min(b, (y - cy) / d); }
+      cx += (l + r) / 2 * dist; cy += (t + b) / 2 * dist;
+    }
+    cam.position.copy(right).multiplyScalar(cx).addScaledVector(up, cy).addScaledVector(dir, dist); cam.up.set(0, 1, 0); cam.lookAt(cam.position.clone().sub(dir)); cam.updateMatrixWorld(); cam.setViewOffset(w, h - top - bottom, 0, -top, w, h); // the padding still shows floor and shadow
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const R = this.renderer;
+    this.shadow.visible = shadow; R.setPixelRatio(1); R.setSize(w, h, false); R.render(this.scene, cam); c.getContext('2d').drawImage(R.domElement, 0, 0, w, h);
+    this.shadow.visible = true; R.setPixelRatio(Math.min(devicePixelRatio, 2)); R.setSize(this.el.clientWidth, this.el.clientHeight); this.draw(); return c;
   }
 }
