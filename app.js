@@ -157,7 +157,7 @@ function redraw(top) {
     }
   } else if (v.kind === 'menu') {
     title = 'Options';
-    html = `<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo</button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
+    html = `<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo</button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
   } else if (v.kind === 'saved') {
     title = 'Saved loadouts'; const L = store.get('saved', []);
     html = L.length ? `<div class="list">${L.map((s, k) => `<div class="saved"><button data-load="${k}">${esc(s.name)}<small>${esc(s.what)}</small></button><button class="round flat" data-forget="${k}" aria-label="Delete ${esc(s.name)}"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>`).join('')}</div>` : '<p class="none">Nothing saved yet. Dress a class, then choose Save loadout in Options.</p>';
@@ -207,13 +207,27 @@ async function photo() {
   if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000);
 }
+const any = L => L[Math.random() * L.length | 0];
+const pool = k => items.filter(g => g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal'));
+function splash(list) { // half the time one matching color, otherwise a different one each
+  const one = Math.random() < 0.5 ? Math.random() * PAINTS.length | 0 : null;
+  for (const w of list) if (w && byId.get(w.id).p) w.p = one ?? (Math.random() * PAINTS.length | 0);
+}
+function threeCosmetics() {
+  const cos = pool('cosmetic'), got = [];
+  for (let k = 0; k < 400 && got.length < 3; k++) { const g = any(cos); if (!got.some(x => x === g || clash(x, g))) got.push(g); }
+  const on = got.map(g => ({ id: g.id, s: Math.random() * g.st.length | 0 })); splash(on); while (on.length < 3) on.push(null); return on;
+}
+function roll() {
+  change(() => { fit().on.splice(3, 3, ...threeCosmetics()); });
+  const on = fit().on.slice(3).filter(Boolean), names = on.map(w => short(byId.get(w.id).n)), text = names.join(', ');
+  on.some(w => byId.get(w.id).p) ? toast(text, 'Repaint', repaint) : toast(text);
+}
+function repaint() { change(() => splash(fit().on.slice(3))); toast('New colors', 'Repaint', repaint); }
 function random() {
-  const any = L => L[Math.random() * L.length | 0], pool = k => items.filter(g => g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal'));
   change(() => {
-    const f = fit(), cos = pool('cosmetic'), on = SLOTS.slice(0, 3).map(k => { const g = any(pool(k)); return g ? { id: g.id, s: 0 } : null; }), got = [];
-    for (let k = 0; k < 200 && got.length < 3; k++) { const g = any(cos); if (!got.some(x => x === g || clash(x, g))) got.push(g); }
-    const p = Math.random() * PAINTS.length | 0; f.on = [...on, ...got.map(g => ({ id: g.id, s: 0, ...(g.p ? { p } : {}) }))];
-    const can = [0, 1, 2].filter(n => on[n] && !byId.get(on[n].id).w); f.held = any(can);
+    const f = fit(), on = SLOTS.slice(0, 3).map(k => { const g = any(pool(k)); return g ? { id: g.id, s: 0, ...(g.wp && war.length && Math.random() < 0.6 ? { wp: { paint: any(war)[0], wear: Math.random() * 5 | 0, seed: Math.random() * 1e9 | 0 } } : {}) } : null; });
+    f.on = [...on, ...threeCosmetics()]; f.held = any([0, 1, 2].filter(n => on[n] && !byId.get(on[n].id).w)) ?? 2;
   });
 }
 const act = {
@@ -223,7 +237,7 @@ const act = {
   saved() { openSheet({ kind: 'saved', from: view }); }, about() { openSheet({ kind: 'about', from: view }); },
   clear() { closeSheet(); change(() => { fit().on = [null, null, null, null, null, null]; }, `Cleared ${CLASS[st.cls]}`); },
 };
-$('#class').onclick = () => openSheet({ kind: 'class' }); $('#menu').onclick = () => openSheet({ kind: 'menu' }); $('#undo').onclick = undo; $('#paint').onclick = () => { if (view?.kind !== 'paint') openSheet({ kind: 'paint', want: view?.n, from: view?.kind === 'pick' || view?.kind === 'item' ? view : undefined }); }; $('#close').onclick = closeSheet;
+$('#class').onclick = () => openSheet({ kind: 'class' }); $('#menu').onclick = () => openSheet({ kind: 'menu' }); $('#undo').onclick = undo; $('#dice').onclick = () => { closeSheet(); roll(); }; $('#paint').onclick = () => { if (view?.kind !== 'paint') openSheet({ kind: 'paint', want: view?.n, from: view?.kind === 'pick' || view?.kind === 'item' ? view : undefined }); }; $('#close').onclick = closeSheet;
 $('#back').onclick = () => { view = view.from; redraw(true); };
 $('#worn').onclick = e => { const b = e.target.closest('button'); if (b) { view.n = +b.dataset.slot; worn(); refreshPicks(); } };
 $('#team').onclick = e => { const t = e.target.dataset.t; if (t !== undefined && +t !== st.team) change(() => { st.team = +t; }); };
@@ -297,5 +311,5 @@ try {
     const hat = items.find(g => g.n === 'Team Captain'); if (hat) st.fits[1].on[3] = { id: hat.id, s: 0 };
   }
   if (location.hash.length > 1 && decode(location.hash)) history.replaceState(null, '', location.pathname);
-  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, get state() { return st; }, set(c) { st.cls = c; commit(); } };
+  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, roll, get state() { return st; }, set(c) { st.cls = c; commit(); } };
 } catch (e) { console.error(e); toast("Couldn't load the item list.", 'Retry', () => location.reload()); }
