@@ -96,3 +96,5 @@ body::after{content:"";position:fixed;z-index:-1;inset:0 0 0 auto;width:var(--si
 .war img{width:84px;height:64px}.war{min-height:112px}.chips.flush{margin-top:0}#wartop .row{margin:10px 0 4px}#wartop .chip{font-size:14px;padding:0 13px}
 #dice{margin-left:8px}
 @media(max-width:374px){#paint span{display:none}#paint{padding:0 12px}}
+.check{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 14px;margin:2px 0 12px;border-radius:14px;background:var(--tile);font-weight:700;cursor:pointer}.check small{display:block;font-weight:500;font-size:14px;color:var(--soft)}
+.check input{appearance:none;-webkit-appearance:none;flex:none;margin:0;width:28px;height:28px;border-radius:8px;border:2px solid var(--soft);background:#fff;display:grid;place-items:center}.check input:checked{background:var(--team);border-color:var(--team)}.check input:checked::after{content:"";width:8px;height:14px;margin-top:-3px;border:solid #fff;border-width:0 3px 3px 0;transform:rotate(45deg)}

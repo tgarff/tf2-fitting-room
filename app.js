@@ -12,23 +12,27 @@ const AREAS = [['Hats', ['hat', 'whole_head', 'pyro_head_replacement', 'demo_hea
   ['Back', ['back', 'medigun_backpack', 'scout_backpack', 'sniper_quiver', 'pyro_wings']], ['Legs', ['pants', 'feet', 'scout_pants', 'soldier_legs', 'sniper_legs']], ['Medals', ['medal']]];
 const CLASH = { glasses: ['face', 'lenses'], whole_head: ['hat', 'face', 'glasses'] };
 
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('fr.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('fr.' + k, JSON.stringify(v)); } catch {} } };
 const FILTERS = [
   ['who', 'Worn by', () => [['one', `${CLASS[st.cls]} only`], ['some', 'Multi-class'], ['all', 'All classes']]],
   ['ev', 'Event', () => [['h', 'Halloween'], ['w', 'Smissmas'], ['s', 'Summer']]],
   ['gr', 'Rarity', () => [['r', 'Mercenary'], ['m', 'Commando'], ['l', 'Assassin'], ['a', 'Elite']]],
   ['yr', 'Year added', () => [...new Set(items.map(g => g.y).filter(Boolean))].sort((a, b) => b - a).map(y => [y, `20${y}`])],
-  ['fits', 'Other', () => [[1, 'Works with my outfit']]], ['paint', '', () => [[1, 'Paintable']]], ['styles', '', () => [[1, 'Has styles']]], ['spooky', '', () => [[1, 'Halloween-only']]], ['usual', '', () => [[1, 'Hide Halloween-only']]],
+  ['fits', 'Other', () => [[1, 'Works with my outfit']]], ['paint', '', () => [[1, 'Paintable']]], ['styles', '', () => [[1, 'Has styles']]], ['spooky', '', () => [[1, 'Halloween-only']]],
 ];
-let filt = {};
+let filt = {}, spooky = store.get('halloween', false);
+const isSpooky = g => g.v === 'h' || !!g.h;
+const allowed = g => spooky || !isSpooky(g);
+function setSpooky(on) { spooky = on; store.set('halloween', on); if (!on) { if (filt.ev === 'h') delete filt.ev; delete filt.spooky; } }
+const spookyBox = () => `<label class="check"><input type="checkbox" data-hw ${spooky ? 'checked' : ''}><span>Include Halloween items<small>Applies to lists, search and random outfits</small></span></label>`;
 const passes = (g, n) => {
   const c = Object.keys(g.c).length;
   return (!filt.who || filt.who === (c === 1 ? 'one' : c === 9 ? 'all' : 'some')) && (!filt.ev || g.v === filt.ev) && (!filt.gr || g.g === filt.gr) && (!filt.yr || g.y === filt.yr)
-    && (!filt.paint || g.p) && (!filt.styles || g.st.length > 1) && (!filt.spooky || g.h) && (!filt.usual || !g.h)
+    && (!filt.paint || g.p) && (!filt.styles || g.st.length > 1) && (!filt.spooky || g.h)
     && (!filt.fits || fit().on.every((w, k) => !w || k < 3 || k === n || w.id === g.id || !clash(byId.get(w.id), g)));
 };
 const active = () => FILTERS.flatMap(([k, , opts]) => { const o = filt[k] && opts().find(o => o[0] === filt[k]); return o ? [[k, o[1]]] : []; });
 const $ = q => document.querySelector(q), esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('fr.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('fr.' + k, JSON.stringify(v)); } catch {} } };
 const fresh = () => ({ cls: 0, team: 0, fits: CLASS.map(() => ({ held: 2, on: [null, null, null, null, null, null] })) });
 
 let items = [], byId = new Map(), st = fresh(), past = [], view = null, viewer, opener;
@@ -146,7 +150,7 @@ function redraw(top) {
     html += `<p style="margin-top:18px"><a href="https://wiki.teamfortress.com/wiki/${encodeURIComponent(g.n.replace(/ /g, '_'))}" target="_blank" rel="noopener">Read about it on the TF2 wiki</a></p>`;
   } else if (v.kind === 'filter') {
     title = 'Filter cosmetics';
-    html = FILTERS.map(([k, label, opts], n) => `${label ? `${n ? '</div>' : ''}<h3>${label}</h3><div class="styles">` : ''}${opts().map(o => chip(o[1], filt[k] === o[0], `data-f="${k}" data-v="${o[0]}"`)).join('')}`).join('') + `</div><div class="foot"><button class="btn" data-unfilter ${active().length ? '' : 'disabled'}>Clear</button><button class="btn main" data-show>Show ${matches(v.from).length} items</button></div>`;
+    html = spookyBox() + FILTERS.map(([k, label, opts], n) => `${label ? `${n ? '</div>' : ''}<h3>${label}</h3><div class="styles">` : ''}${opts().map(o => chip(o[1], filt[k] === o[0], `data-f="${k}" data-v="${o[0]}"`)).join('')}`).join('') + `</div><div class="foot"><button class="btn" data-unfilter ${active().length ? '' : 'disabled'}>Clear</button><button class="btn main" data-show>Show ${matches(v.from).length} items</button></div>`;
   } else if (v.kind === 'paint') {
     title = 'Paint'; const L = canPaint(), first = L.find(n => n > 2) ?? (L.includes(fit().held) ? fit().held : L[0]);
     if (!L.length) html = `<div class="none">${fit().on.slice(3).some(Boolean) ? "Nothing you have on can be painted." : 'Put on a cosmetic first.'}<br><button class="btn main" data-find>Show paintable cosmetics</button></div>`;
@@ -157,7 +161,7 @@ function redraw(top) {
     }
   } else if (v.kind === 'menu') {
     title = 'Options';
-    html = `<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo</button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
+    html = `${spookyBox()}<div class="list"><button data-do="share">Share this loadout<small>Sends a link that opens exactly this look</small></button><button data-do="photo">Save a photo</button><button data-do="save">Save loadout</button><button data-do="saved">Saved loadouts<small>${store.get('saved', []).length || 'None'} on this device</small></button><button data-do="random">Surprise me<small>Random weapons, war paints and cosmetics</small></button><button data-do="clear">Clear ${CLASS[st.cls]}</button><button data-do="about">About</button></div>`;
   } else if (v.kind === 'saved') {
     title = 'Saved loadouts'; const L = store.get('saved', []);
     html = L.length ? `<div class="list">${L.map((s, k) => `<div class="saved"><button data-load="${k}">${esc(s.name)}<small>${esc(s.what)}</small></button><button class="round flat" data-forget="${k}" aria-label="Delete ${esc(s.name)}"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>`).join('')}</div>` : '<p class="none">Nothing saved yet. Dress a class, then choose Save loadout in Options.</p>';
@@ -177,14 +181,17 @@ function worn() {
 let shown = [], count = 0;
 function matches(v) {
   const words = (v.q || '').toLowerCase().split(/\s+/).filter(Boolean), set = AREAS.find(a => a[0] === v.area)?.[1];
-  return items.filter(g => g.c[st.cls] && slotOf(g) === kind(v.n) && words.every(w => g.find.includes(w))
+  return items.filter(g => (v.all || allowed(g)) && g.c[st.cls] && slotOf(g) === kind(v.n) && words.every(w => g.find.includes(w))
     && (v.n < 3 || ((set ? g.e.some(e => set.includes(e)) : words.length || !g.e.includes('medal')) && passes(g, v.n))));
 }
 function results() {
   const v = view, words = (v.q || '').toLowerCase().split(/\s+/).filter(Boolean); shown = matches(v);
   if (words.length) { const q = words.join(' '); const r = g => short(g.n).toLowerCase().startsWith(q) ? 0 : 1; shown.sort((a, b) => r(a) - r(b)); }
   count = 0; const R = $('#results'); R.innerHTML = '';
-  if (!shown.length) { R.outerHTML = `<div class="none" id="results">No ${v.n < 3 ? 'weapons' : 'cosmetics'} match for ${CLASS[st.cls]}.<br><button class="btn" data-reset>${active().length ? 'Clear search and filters' : 'Clear search'}</button></div>`; return; }
+  const hidden = !spooky && (words.length || !shown.length) ? matches({ ...v, all: true }).length - shown.length : 0;
+  const extra = hidden ? `<div class="none" id="hid">${hidden} Halloween ${hidden > 1 ? 'items are' : 'item is'} hidden.<br><button class="btn" data-hwon>Include Halloween items</button></div>` : ''; $('#hid')?.remove();
+  if (!shown.length) { R.className = ''; R.innerHTML = extra ? extra.replace(' id="hid"', '') : `<div class="none">No ${v.n < 3 ? 'weapons' : 'cosmetics'} match for ${CLASS[st.cls]}.<br><button class="btn" data-reset>${active().length ? 'Clear search and filters' : 'Clear search'}</button></div>`; return; }
+  if (extra) R.insertAdjacentHTML('afterend', extra);
   if (R.className !== 'grid') R.className = 'grid'; more();
 }
 function more() {
@@ -208,7 +215,7 @@ async function photo() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000);
 }
 const any = L => L[Math.random() * L.length | 0];
-const pool = k => items.filter(g => g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal'));
+const pool = k => items.filter(g => allowed(g) && g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal'));
 function splash(list) { // half the time one matching color, otherwise a different one each
   const one = Math.random() < 0.5 ? Math.random() * PAINTS.length | 0 : null;
   for (const w of list) if (w && byId.get(w.id).p) w.p = one ?? (Math.random() * PAINTS.length | 0);
@@ -249,8 +256,9 @@ $('#sheet-body').onclick = e => {
   if (d.class) { closeSheet(); if (+d.class !== st.cls) change(() => { st.cls = +d.class; }); }
   else if (d.area) { v.area = d.area; b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); $('#sheet-body').scrollTop = 0; results(); }
   else if ('reset' in d) { v.q = ''; v.area = ''; filt = {}; redraw(true); }
+  else if ('hwon' in d) { setSpooky(true); refreshPicks(); }
   else if ('filters' in d) openSheet({ kind: 'filter', from: v });
-  else if (d.f) { const top = $('#sheet-body').scrollTop, val = isNaN(d.v) ? d.v : +d.v; if (filt[d.f] === val) delete filt[d.f]; else filt[d.f] = val; if (d.f === 'spooky') delete filt.usual; if (d.f === 'usual') delete filt.spooky; redraw(); $('#sheet-body').scrollTop = top; }
+  else if (d.f) { const top = $('#sheet-body').scrollTop, val = isNaN(d.v) ? d.v : +d.v; if (filt[d.f] === val) delete filt[d.f]; else { filt[d.f] = val; if (d.f === 'spooky' || (d.f === 'ev' && val === 'h')) setSpooky(true); } redraw(); $('#sheet-body').scrollTop = top; }
   else if ('unfilter' in d) { filt = {}; redraw(); }
   else if ('show' in d) { view = v.from; redraw(true); }
   else if (d.drop) { delete filt[d.drop]; redraw(true); }
@@ -280,6 +288,7 @@ $('#sheet-body').onclick = e => {
   else if (d.forget) { const L = store.get('saved', []), [gone] = L.splice(+d.forget, 1); store.set('saved', L); redraw(); toast(`Deleted ${gone.name}`, 'Undo', () => { const M = store.get('saved', []); M.splice(+d.forget, 0, gone); store.set('saved', M); if (view) redraw(); toast(''); }); }
   else if (d.do) act[d.do]();
 };
+$('#sheet-body').addEventListener('change', e => { if ('hw' in e.target.dataset) { const top = $('#sheet-body').scrollTop; setSpooky(e.target.checked); redraw(); $('#sheet-body').scrollTop = top; $('[data-hw]')?.focus({ preventScroll: true }); } });
 addEventListener('popstate', () => { if (view) closeSheet(true); });
 addEventListener('hashchange', () => { if (items.length && location.hash.length > 1) { change(() => decode(location.hash)); history.replaceState(null, '', location.pathname); } });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
