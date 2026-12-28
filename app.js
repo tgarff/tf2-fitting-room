@@ -21,10 +21,10 @@ const FILTERS = [
   ['fits', 'Other', () => [[1, 'Works with my outfit']]], ['paint', '', () => [[1, 'Paintable']]], ['styles', '', () => [[1, 'Has styles']]], ['spooky', '', () => [[1, 'Halloween-only']]],
 ];
 let filt = {}, spooky = store.get('halloween', false);
-const isSpooky = g => g.v === 'h' || !!g.h;
+const isSpooky = g => !!g.h; // only items the game restricts to Halloween and full moons
 const allowed = g => spooky || !isSpooky(g);
-function setSpooky(on) { spooky = on; store.set('halloween', on); if (!on) { if (filt.ev === 'h') delete filt.ev; delete filt.spooky; } }
-const spookyBox = () => `<label class="check"><input type="checkbox" data-hw ${spooky ? 'checked' : ''}><span>Include Halloween items<small>In lists and search. The dice never uses them.</small></span></label>`;
+function setSpooky(on) { spooky = on; store.set('halloween', on); if (!on) delete filt.spooky; }
+const spookyBox = () => `<label class="check"><input type="checkbox" data-hw ${spooky ? 'checked' : ''}><span>Include Halloween-only items<small>The game only shows these at Halloween or a full moon. The dice never picks them.</small></span></label>`;
 const passes = (g, n) => {
   const c = Object.keys(g.c).length;
   return (!filt.who || filt.who === (c === 1 ? 'one' : c === 9 ? 'all' : 'some')) && (!filt.ev || g.v === filt.ev) && (!filt.gr || g.g === filt.gr) && (!filt.yr || g.y === filt.yr)
@@ -189,7 +189,7 @@ function results() {
   if (words.length) { const q = words.join(' '); const r = g => short(g.n).toLowerCase().startsWith(q) ? 0 : 1; shown.sort((a, b) => r(a) - r(b)); }
   count = 0; const R = $('#results'); R.innerHTML = '';
   const hidden = !spooky && (words.length || !shown.length) ? matches({ ...v, all: true }).length - shown.length : 0;
-  const extra = hidden ? `<div class="none" id="hid">${hidden} Halloween ${hidden > 1 ? 'items are' : 'item is'} hidden.<br><button class="btn" data-hwon>Include Halloween items</button></div>` : ''; $('#hid')?.remove();
+  const extra = hidden ? `<div class="none" id="hid">${hidden} Halloween-only ${hidden > 1 ? 'items are' : 'item is'} hidden.<br><button class="btn" data-hwon>Include Halloween-only items</button></div>` : ''; $('#hid')?.remove();
   if (!shown.length) { R.className = ''; R.innerHTML = extra ? extra.replace(' id="hid"', '') : `<div class="none">No ${v.n < 3 ? 'weapons' : 'cosmetics'} match for ${CLASS[st.cls]}.<br><button class="btn" data-reset>${active().length ? 'Clear search and filters' : 'Clear search'}</button></div>`; return; }
   if (extra) R.insertAdjacentHTML('afterend', extra);
   if (R.className !== 'grid') R.className = 'grid'; more();
@@ -215,7 +215,7 @@ async function photo() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000);
 }
 const any = L => L[Math.random() * L.length | 0];
-const pool = k => items.filter(g => !isSpooky(g) && g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal')) /* random picks never use Halloween items */;
+const pool = k => items.filter(g => !isSpooky(g) && g.c[st.cls] && slotOf(g) === k && !g.e.includes('medal')) /* random picks never use Halloween-only items */;
 function splash(list) { // half the time one matching color, otherwise a different one each
   const one = Math.random() < 0.5 ? Math.random() * PAINTS.length | 0 : null;
   for (const w of list) if (w && byId.get(w.id).p) w.p = one ?? (Math.random() * PAINTS.length | 0);
@@ -258,7 +258,7 @@ $('#sheet-body').onclick = e => {
   else if ('reset' in d) { v.q = ''; v.area = ''; filt = {}; redraw(true); }
   else if ('hwon' in d) { setSpooky(true); refreshPicks(); }
   else if ('filters' in d) openSheet({ kind: 'filter', from: v });
-  else if (d.f) { const top = $('#sheet-body').scrollTop, val = isNaN(d.v) ? d.v : +d.v; if (filt[d.f] === val) delete filt[d.f]; else { filt[d.f] = val; if (d.f === 'spooky' || (d.f === 'ev' && val === 'h')) setSpooky(true); } redraw(); $('#sheet-body').scrollTop = top; }
+  else if (d.f) { const top = $('#sheet-body').scrollTop, val = isNaN(d.v) ? d.v : +d.v; if (filt[d.f] === val) delete filt[d.f]; else { filt[d.f] = val; if (d.f === 'spooky') setSpooky(true); } redraw(); $('#sheet-body').scrollTop = top; }
   else if ('unfilter' in d) { filt = {}; redraw(); }
   else if ('show' in d) { view = v.from; redraw(true); }
   else if (d.drop) { delete filt[d.drop]; redraw(true); }
