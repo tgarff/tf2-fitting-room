@@ -1,4 +1,4 @@
-import { Viewer } from './viewer.js?v=4';
+import { Viewer } from './viewer.js?v=6';
 
 const IMG = 'https://tf2content.loadout.tf/materials/';
 const CLASS = ['Scout', 'Soldier', 'Pyro', 'Demoman', 'Heavy', 'Engineer', 'Medic', 'Sniper', 'Spy'];
@@ -11,6 +11,21 @@ const AREAS = [['Hats', ['hat', 'whole_head', 'pyro_head_replacement', 'demo_hea
   ['Back', ['back', 'medigun_backpack', 'scout_backpack', 'sniper_quiver', 'pyro_wings']], ['Legs', ['pants', 'feet', 'scout_pants', 'soldier_legs', 'sniper_legs']], ['Medals', ['medal']]];
 const CLASH = { glasses: ['face', 'lenses'], whole_head: ['hat', 'face', 'glasses'] };
 
+const FILTERS = [
+  ['who', 'Worn by', () => [['one', `${CLASS[st.cls]} only`], ['some', 'Multi-class'], ['all', 'All classes']]],
+  ['ev', 'Event', () => [['h', 'Halloween'], ['w', 'Smissmas'], ['s', 'Summer']]],
+  ['gr', 'Rarity', () => [['r', 'Mercenary'], ['m', 'Commando'], ['l', 'Assassin'], ['a', 'Elite']]],
+  ['yr', 'Year added', () => [...new Set(items.map(g => g.y).filter(Boolean))].sort((a, b) => b - a).map(y => [y, `20${y}`])],
+  ['fits', 'Other', () => [[1, 'Works with my outfit']]], ['paint', '', () => [[1, 'Paintable']]], ['styles', '', () => [[1, 'Has styles']]], ['spooky', '', () => [[1, 'Halloween-only']]], ['usual', '', () => [[1, 'Hide Halloween-only']]],
+];
+let filt = {};
+const passes = (g, n) => {
+  const c = Object.keys(g.c).length;
+  return (!filt.who || filt.who === (c === 1 ? 'one' : c === 9 ? 'all' : 'some')) && (!filt.ev || g.v === filt.ev) && (!filt.gr || g.g === filt.gr) && (!filt.yr || g.y === filt.yr)
+    && (!filt.paint || g.p) && (!filt.styles || g.st.length > 1) && (!filt.spooky || g.h) && (!filt.usual || !g.h)
+    && (!filt.fits || fit().on.every((w, k) => !w || k < 3 || k === n || w.id === g.id || !clash(byId.get(w.id), g)));
+};
+const active = () => FILTERS.flatMap(([k, , opts]) => { const o = filt[k] && opts().find(o => o[0] === filt[k]); return o ? [[k, o[1]]] : []; });
 const $ = q => document.querySelector(q), esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('fr.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('fr.' + k, JSON.stringify(v)); } catch {} } };
 const fresh = () => ({ cls: 0, team: 0, fits: CLASS.map(() => ({ held: 2, on: [null, null, null, null, null, null] })) });
@@ -66,7 +81,7 @@ function render3d() {
     const p = PAINTS[w.p], base = { name: short(g.n), paint: g.p && p ? '#' + (p[st.team + 1] || p[1]) : undefined, skin: st.team ? s.b ?? 0 : s.r ?? 0, override: s.mo };
     const main = path(g, s), shown = n > 2 || g.w || n === f.held;
     if (main && shown) pieces.push({ ...base, key: n + 'm', path: main });
-    if (s.x && (shown || !/botkiller/i.test(JSON.stringify(s.x)))) pieces.push({ ...base, key: n + 'x', path: (typeof s.x === 'string' ? s.x : Object.values(s.x)[0]).replace(/%s/g, FILE[st.cls]), override: undefined });
+    if (s.x && (shown || !/fob_/i.test(JSON.stringify(s.x)))) pieces.push({ ...base, key: n + 'x', path: (typeof s.x === 'string' ? s.x : Object.values(s.x)[0]).replace(/%s/g, FILE[st.cls]), override: undefined });
     if (s.am && shown) for (const [k, a] of Object.entries(typeof s.am === 'string' ? { a: s.am } : s.am)) { const q = typeof a === 'string' ? a : a?.model; if (q) pieces.push({ ...base, key: n + 'a' + k, path: q, override: undefined }); }
     if (shown) for (const [k, v] of Object.entries(s.bg || {})) bodygroups[k.toLowerCase()] = +v;
   });
@@ -110,13 +125,16 @@ function redraw(top) {
     html = `<div class="classes">${CLASS.map((c, k) => { const n = st.fits[k].on.filter(Boolean).length; return `<button data-class="${k}" aria-pressed="${k === st.cls}">${c}<small>${n ? n + (n > 1 ? ' items' : ' item') : 'Empty'}</small></button>`; }).join('')}</div>`;
   } else if (v.kind === 'pick') {
     title = v.n < 3 ? `${LABEL[v.n]} weapon` : 'Cosmetics';
-    html = `<div class="find"><input id="q" type="search" placeholder="Search ${v.n < 3 ? 'weapons' : 'cosmetics'}" aria-label="Search" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(v.q || '')}">${v.n > 2 ? `<div class="chips">${['All', ...AREAS.filter(a => items.some(g => g.c[st.cls] && g.s === 'cosmetic' && g.e.some(e => a[1].includes(e)))).map(a => a[0]), 'Paintable'].map(a => chip(a, (v.area || 'All') === a, `data-area="${a}"`)).join('')}</div>` : ''}</div><div class="grid" id="results"></div>`;
+    html = `<div class="find"><div class="seek"><input id="q" type="search" placeholder="Search ${v.n < 3 ? 'weapons' : 'cosmetics'}" aria-label="Search" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(v.q || '')}">${v.n > 2 ? `<button class="btn" data-filters><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>Filter${active().length ? ` <b>${active().length}</b>` : ''}</button>` : ''}</div>${v.n > 2 ? `<div class="chips">${active().map(([k, l]) => `<button class="chip on" data-drop="${k}" aria-label="Remove filter: ${esc(l)}">${esc(l)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>`).join('')}${['All', ...AREAS.filter(a => items.some(g => g.c[st.cls] && g.s === 'cosmetic' && g.e.some(e => a[1].includes(e)))).map(a => a[0])].map(a => chip(a, (v.area || 'All') === a, `data-area="${a}"`)).join('')}</div>` : ''}</div><div class="grid" id="results"></div>`;
   } else if (v.kind === 'item') {
     const w = fit().on[v.n]; if (!w) return closeSheet(); const [g] = look(w); title = short(g.n);
     html = `<div class="row">${v.n < 3 && !g.w ? `<button class="btn" data-hold ${fit().held === v.n ? 'disabled' : ''}>${fit().held === v.n ? 'In hand' : 'Hold'}</button>` : ''}<button class="btn main" data-swap>Change</button><button class="btn" data-off>Remove</button></div>`;
     if (g.st.length > 1) html += `<h3>Style</h3><div class="styles">${g.st.map((s, k) => chip(s.n || `Style ${k + 1}`, k === w.s, `data-style="${k}"`)).join('')}</div>`;
     if (g.p) html += `<h3>Paint <span>${esc(PAINTS[w.p]?.[0] || 'None')}</span></h3>${paints(w)}`;
     html += `<p style="margin-top:18px"><a href="https://wiki.teamfortress.com/wiki/${encodeURIComponent(g.n.replace(/ /g, '_'))}" target="_blank" rel="noopener">Read about it on the TF2 wiki</a></p>`;
+  } else if (v.kind === 'filter') {
+    title = 'Filter cosmetics';
+    html = FILTERS.map(([k, label, opts], n) => `${label ? `${n ? '</div>' : ''}<h3>${label}</h3><div class="styles">` : ''}${opts().map(o => chip(o[1], filt[k] === o[0], `data-f="${k}" data-v="${o[0]}"`)).join('')}`).join('') + `</div><div class="foot"><button class="btn" data-unfilter ${active().length ? '' : 'disabled'}>Clear</button><button class="btn main" data-show>Show ${matches(v.from).length} items</button></div>`;
   } else if (v.kind === 'paint') {
     title = 'Paint'; const L = canPaint();
     if (!L.length) html = `<div class="none">${fit().on.slice(3).some(Boolean) ? "Nothing you're wearing can be painted." : 'Put on a cosmetic first.'}<br><button class="btn main" data-find>Show paintable cosmetics</button></div>`;
@@ -144,13 +162,16 @@ function worn() {
   box.innerHTML = [3, 4, 5].map(n => { const w = fit().on[n], g = w && look(w); return `<button data-slot="${n}" class="${w ? '' : 'empty'}" aria-pressed="${n === view.n}" aria-label="${esc(LABEL[n] + ': ' + (w ? g[0].n : 'empty'))}">${w ? `<img src="${esc(icon(g[1]))}" alt="">` : n - 2}</button>`; }).join('');
 }
 let shown = [], count = 0;
+function matches(v) {
+  const words = (v.q || '').toLowerCase().split(/\s+/).filter(Boolean), set = AREAS.find(a => a[0] === v.area)?.[1];
+  return items.filter(g => g.c[st.cls] && slotOf(g) === kind(v.n) && words.every(w => g.find.includes(w))
+    && (v.n < 3 || ((set ? g.e.some(e => set.includes(e)) : words.length || !g.e.includes('medal')) && passes(g, v.n))));
+}
 function results() {
-  const v = view, words = (v.q || '').toLowerCase().split(/\s+/).filter(Boolean), area = v.area || 'All', set = AREAS.find(a => a[0] === area)?.[1];
-  shown = items.filter(g => g.c[st.cls] && slotOf(g) === kind(v.n) && words.every(w => g.find.includes(w))
-    && (v.n < 3 || (set ? g.e.some(e => set.includes(e)) : area === 'Paintable' ? g.p : words.length || !g.e.includes('medal'))));
+  const v = view, words = (v.q || '').toLowerCase().split(/\s+/).filter(Boolean); shown = matches(v);
   if (words.length) { const q = words.join(' '); const r = g => short(g.n).toLowerCase().startsWith(q) ? 0 : 1; shown.sort((a, b) => r(a) - r(b)); }
   count = 0; const R = $('#results'); R.innerHTML = '';
-  if (!shown.length) { R.outerHTML = `<div class="none" id="results">No ${v.n < 3 ? 'weapons' : 'cosmetics'} match for ${CLASS[st.cls]}.<br><button class="btn" data-reset>Clear search</button></div>`; return; }
+  if (!shown.length) { R.outerHTML = `<div class="none" id="results">No ${v.n < 3 ? 'weapons' : 'cosmetics'} match for ${CLASS[st.cls]}.<br><button class="btn" data-reset>${active().length ? 'Clear search and filters' : 'Clear search'}</button></div>`; return; }
   if (R.className !== 'grid') R.className = 'grid'; more();
 }
 function more() {
@@ -200,7 +221,12 @@ $('#sheet-body').onclick = e => {
   const b = e.target.closest('button'); if (!b || !view) return; const d = b.dataset, v = view, f = fit();
   if (d.class) { closeSheet(); if (+d.class !== st.cls) change(() => { st.cls = +d.class; }); }
   else if (d.area) { v.area = d.area; b.parentNode.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c === b)); $('#sheet-body').scrollTop = 0; results(); }
-  else if ('reset' in d) { v.q = ''; v.area = ''; redraw(true); }
+  else if ('reset' in d) { v.q = ''; v.area = ''; filt = {}; redraw(true); }
+  else if ('filters' in d) openSheet({ kind: 'filter', from: v });
+  else if (d.f) { const top = $('#sheet-body').scrollTop, val = isNaN(d.v) ? d.v : +d.v; if (filt[d.f] === val) delete filt[d.f]; else filt[d.f] = val; if (d.f === 'spooky') delete filt.usual; if (d.f === 'usual') delete filt.spooky; redraw(); $('#sheet-body').scrollTop = top; }
+  else if ('unfilter' in d) { filt = {}; redraw(); }
+  else if ('show' in d) { view = v.from; redraw(true); }
+  else if (d.drop) { delete filt[d.drop]; redraw(true); }
   else if (d.id) { const at = f.on.findIndex(w => w?.id === d.id); $('#q').blur();
     if (at >= 0) { takeOff(at); if (v.n > 2) v.n = at; }
     else { toast(''); const add = v.n > 2 && !f.on[v.n]; wear(v.n, byId.get(d.id)); if (add) { const free = [3, 4, 5].find(n => !fit().on[n]); if (free) v.n = free; } }
@@ -213,7 +239,7 @@ $('#sheet-body').onclick = e => {
   else if ('paint' in d) { change(() => { if (d.paint) f.on[v.n].p = +d.paint; else delete f.on[v.n].p; }); redraw(); }
   else if (d.tab) { v.n = +d.tab; redraw(); }
   else if ('all' in d) { const p = f.on[v.n].p; change(() => { for (const n of canPaint()) if (p == null) delete f.on[n].p; else f.on[n].p = p; }); redraw(); }
-  else if ('find' in d) openSheet({ kind: 'pick', n: [3, 4, 5].find(n => !f.on[n]) ?? 5, area: 'Paintable', from: v });
+  else if ('find' in d) { filt = { paint: 1 }; openSheet({ kind: 'pick', n: [3, 4, 5].find(n => !f.on[n]) ?? 5, from: v }); }
   else if (d.load) { const s = store.get('saved', [])[d.load]; closeSheet(); change(() => decode(s.code)); }
   else if (d.forget) { const L = store.get('saved', []), [gone] = L.splice(+d.forget, 1); store.set('saved', L); redraw(); toast(`Deleted ${gone.name}`, 'Undo', () => { const M = store.get('saved', []); M.splice(+d.forget, 0, gone); store.set('saved', M); if (view) redraw(); toast(''); }); }
   else if (d.do) act[d.do]();
@@ -241,7 +267,7 @@ try {
   });
 } catch (e) { console.error(e); toast("This browser can't show 3D, so you can only build and share loadouts here."); }
 try {
-  items = await (await fetch('items.json')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
+  items = await (await fetch('items.json?v=6')).json(); for (const g of items) { g.find = (g.n + ' ' + g.t + ' ' + g.st.map(s => s.n).join(' ')).toLowerCase(); byId.set(g.id, g); }
   const old = store.get('state'); if (old?.fits?.length === 9) { st = old; for (const f of st.fits) f.on = f.on.map(w => w && byId.has(w.id) ? w : null); }
   else {
     const STOCK = ['Scattergun,Pistol,Bat', 'Rocket Launcher,Shotgun,Shovel', 'Flame Thrower,Shotgun,Fire Axe', 'Grenade Launcher,Stickybomb Launcher,Bottle', 'Minigun,Shotgun,Fists', 'Shotgun,Pistol,Wrench', 'Syringe Gun,Medi Gun,Bonesaw', 'Sniper Rifle,SMG,Kukri', ',Revolver,Knife'];

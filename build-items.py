@@ -25,6 +25,17 @@ for key,v in src.items():
     if v.get('anim_slot'):g['a']=v['anim_slot'].upper()
     if v.get('item_class','').startswith('tf_wearable') and slot!='cosmetic':g['w']=1
     if v.get('holiday_restriction'):g['h']=1
+    if slot=='cosmetic':
+        # event and year come from the item's folder name (hwn2024_, dec23_ ...) or its collection
+        m=re.search(r'(?:^|[/_])(hwn|hw|xms|dec|sum|summer|spr|jul|fall|sbox|short)(20\d\d|\d\d)(?=[_/]|$)',st['img'])
+        if m:
+            g['y']=int(m[2][-2:])
+            ev={'hwn':'h','hw':'h','xms':'w','dec':'w','sum':'s','summer':'s'}.get(m[1])
+            if ev:g['v']=ev
+        elif re.match(r'(Winter|Summer) 20\d\d',v.get('collection') or ''):
+            g['v']='w' if v['collection'][0]=='W' else 's';g['y']=int(v['collection'][9:11])
+        if g.get('h'):g['v']='h'
+        if v.get('grade'):g['g']=v['grade'][0]
     g['st'].append(st)
 L=sorted(G.values(),key=lambda g:g['n'].lower().removeprefix('the '))
 json.dump(L,sys.stdout,separators=(',',':'),ensure_ascii=False)

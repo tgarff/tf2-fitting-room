@@ -55,7 +55,7 @@ function parseModel(m, v, x) {
   const order = [], fixups = v.i(48), total = v.i(16);
   if (fixups) for (let k = 0, o = v.i(52); k < fixups; k++, o += 12) for (let j = 0; j < v.i(o + 8); j++) order.push(v.i(o + 4) + j);
   else for (let k = 0; k < total; k++) order.push(k);
-  const vdata = v.i(56), parts = [];
+  const vdata = v.i(56), tdata = v.i(60), parts = [];
 
   for (let bp = 0; bp < m.i(232); bp++) {
     const mo = m.i(236) + 16 * bp, xo = x.i(32) + 8 * bp, part = { name: m.str(mo + m.i(mo)).toLowerCase(), models: [] };
@@ -64,12 +64,13 @@ function parseModel(m, v, x) {
       const base = m.i(model + 84) / 48;
       for (let j = 0; j < m.i(model + 72); j++) {
         const me = model + m.i(model + 76) + 116 * j, xme = lod + x.i(lod + 4) + 9 * j;
-        const pos = [], nor = [], uv = [], si = [], sw = [], idx = [];
+        const pos = [], nor = [], uv = [], tan = [], si = [], sw = [], idx = [];
         const vbase = base + m.i(me + 12);
         for (let g = 0; g < x.i(xme); g++) {
           const sg = xme + x.i(xme + 4) + 25 * g, start = pos.length / 3, vo = sg + x.i(sg + 4), io = sg + x.i(sg + 12);
           for (let q = 0; q < x.i(sg); q++) {
-            const o = vdata + 48 * order[vbase + x.u16(vo + 9 * q + 4)], n = v.getUint8(o + 15);
+            const id = order[vbase + x.u16(vo + 9 * q + 4)], o = vdata + 48 * id, n = v.getUint8(o + 15), t = tdata + 16 * id;
+            tan.push(v.f(t), v.f(t + 4), v.f(t + 8), v.f(t + 12));
             pos.push(v.f(o + 16), v.f(o + 20), v.f(o + 24)); nor.push(v.f(o + 28), v.f(o + 32), v.f(o + 36)); uv.push(v.f(o + 40), v.f(o + 44));
             for (let w = 0; w < 4; w++) { si.push(w < n ? v.getUint8(o + 12 + w) : 0); sw.push(w < n ? v.f(o + 4 * w) : 0); }
           }
@@ -89,7 +90,7 @@ function parseModel(m, v, x) {
         }
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+        geo.setAttribute('tangent', new THREE.Float32BufferAttribute(tan, 4)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
         geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4)); geo.setIndex(idx);
         meshes.push({ geo, ref: m.i(me), eye });
       }
@@ -115,7 +116,9 @@ function parseVMT(text) {
     return o;
   };
   const shader = (t[p++]?.s || '').toLowerCase(); p++;
-  return { shader, ...block() };
+  const o = block();
+  for (const k of Object.keys(o)) if (/^>=?dx(80|81|90)/.test(k) && typeof o[k] === 'object') Object.assign(o, o[k]);
+  return { shader, ...o };
 }
 const loadVMT = path => once('vmt:' + path, async () => {
   const m = parseVMT(await (await get('materials/' + path + '.vmt')).text());
@@ -135,7 +138,7 @@ const colour = s => {
 };
 
 /* VTF textures: mips are stored smallest first, so a byte cap simply stops at a smaller size. */
-const loadVTF = (path, cap) => once('vtf:' + path + cap, async () => {
+const loadVTF = (path, cap, data3 = false) => once('vtf:' + path + cap + data3, async () => {
   const data = await buf('materials/' + path.replace(/\.vtf$/i, '') + '.vtf', [0, cap - 1]), d = new Bin(data);
   const W = d.u16(16), H = d.u16(18), flags = d.i(20), frames = Math.max(1, d.u16(24)), fmt = d.i(52), mips = d.getUint8(56);
   let at = d.i(12);
@@ -143,16 +146,21 @@ const loadVTF = (path, cap) => once('vtf:' + path + cap, async () => {
     : w * h * ({ 0: 4, 1: 4, 2: 3, 3: 3, 5: 1, 6: 2, 11: 4, 12: 4, 16: 4 }[f] || 4);
   if (d.i(8) >= 3) { for (let k = 0; k < d.i(68); k++) { const o = 80 + 8 * k; if (d.getUint8(o) === 0x30 && !d.getUint8(o + 1)) at = d.i(o + 4); } }
   else at += size(d.i(57), d.getUint8(61), d.getUint8(62));
+  const cube = !!(flags & 0x4000), faces = cube ? (d.i(8) < 5 && d.u16(26) !== 0xffff ? 7 : 6) : 1;
   let best = null;
   for (let k = mips - 1; k >= 0; k--) {
     const w = Math.max(1, W >> k), h = Math.max(1, H >> k), n = size(fmt, w, h);
-    if (at + n > data.byteLength) break;
-    if (Math.max(w, h) <= 1024) best = { w, h, at };
-    at += n * frames;
+    if (at + n * (cube ? faces : 1) > data.byteLength) break;
+    if (Math.max(w, h) <= (cube ? 128 : 1024)) best = { w, h, at, n };
+    at += n * frames * faces;
   }
   if (!best) throw new Error('unreadable texture ' + path);
+  if (cube) {
+    const c = new THREE.CubeTexture(Array.from({ length: 6 }, (_, k) => { const f = new THREE.DataTexture(decode(new Uint8Array(data), best.at + k * best.n, best.w, best.h, fmt), best.w, best.h); f.needsUpdate = true; return f; }));
+    c.format = THREE.RGBAFormat; c.colorSpace = THREE.SRGBColorSpace; c.generateMipmaps = true; c.minFilter = THREE.LinearMipmapLinearFilter; c.magFilter = THREE.LinearFilter; c.needsUpdate = true; return c;
+  }
   const tex = new THREE.DataTexture(decode(new Uint8Array(data), best.at, best.w, best.h, fmt), best.w, best.h, THREE.RGBAFormat);
-  tex.colorSpace = THREE.SRGBColorSpace; tex.generateMipmaps = true; tex.anisotropy = 4;
+  tex.colorSpace = data3 ? THREE.NoColorSpace : THREE.SRGBColorSpace; tex.generateMipmaps = true; tex.anisotropy = 4;
   tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
   tex.wrapS = flags & 4 ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping; tex.wrapT = flags & 8 ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.needsUpdate = true; return tex;
@@ -192,7 +200,7 @@ function decode(s, p, w, h, fmt) {
 
 const VERT = `#include <common>
 #include <skinning_pars_vertex>
-varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+attribute vec4 tangent; varying vec2 vUv; varying vec3 vN,vV,vT,vB;
 void main(){ vUv=uv;
 #include <skinbase_vertex>
 #include <beginnormal_vertex>
@@ -200,26 +208,61 @@ void main(){ vUv=uv;
 #include <defaultnormal_vertex>
 #include <begin_vertex>
 #include <skinning_vertex>
-vec4 mv=modelViewMatrix*vec4(transformed,1.); vN=transformedNormal; vV=-mv.xyz; gl_Position=projectionMatrix*mv; }`;
-const FRAG = `uniform sampler2D map; uniform vec3 tint,rim; uniform float mask,cut,glow,fade,blend,gold,over; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+vec3 tg=tangent.xyz;
+#ifdef USE_SKINNING
+tg=(skinMatrix*vec4(tg,0.)).xyz;
+#endif
+vec4 mv=modelViewMatrix*vec4(transformed,1.); vN=transformedNormal; vT=normalMatrix*tg; vB=cross(vN,vT)*tangent.w; vV=-mv.xyz; gl_Position=projectionMatrix*mv; }`;
+/* Follows how Source lights phong models: half-lambert diffuse through the item's light ramp, masked
+   specular with ranged fresnel, rim light, and tinted reflections. Lights stay fixed to the viewer,
+   like the in-game loadout screen. */
+const FRAG = `uniform sampler2D map,bump,warp,expo,illum; uniform samplerCube env;
+uniform vec3 tint,ptint,etint,itint,franges; uniform float mask,over,cut,fade,blend,unlit;
+uniform float hasBump,hasWarp,hasExpo,hasIllum,hasEnv,phong,pexp,pboost,albedo,baseMask,invMask,rim,rexp,rboost,rmask,half_,eye,selfi,eMask,eFres;
+varying vec2 vUv; varying vec3 vN,vV,vT,vB;
+vec3 ambient(vec3 n){ return mix(vec3(.17,.15,.15),vec3(.36,.40,.46),n.y*.5+.5)+vec3(.05,.045,.04)*max(n.z,0.); }
+vec3 ramp(float d){ float h=half_>0.? d*.5+.5 : max(d,0.); return hasWarp>0.? 2.*texture2D(warp,vec2(clamp(h,.004,.996),.5)).rgb : vec3(half_>0.?h*h:h); }
+vec3 studio(vec3 q){ return mix(vec3(.10,.09,.09),vec3(.75,.8,.88),smoothstep(-.35,.8,q.y))+vec3(1.1,1.,.85)*pow(max(dot(q,normalize(vec3(.5,.62,.6))),0.),10.); }
 void main(){ vec4 t=texture2D(map,vUv); if(cut>0.&&t.a<cut) discard;
 vec3 c=mix(t.rgb*tint, mix(t.rgb,mix(t.rgb*tint,tint,over),t.a), mask);
-vec3 n=normalize(vN)*(gl_FrontFacing?1.:-1.), v=normalize(vV);
-float key=pow(dot(n,normalize(vec3(.45,.6,.7)))*.5+.5,1.7), fill=pow(dot(n,normalize(vec3(-.8,.1,.4)))*.5+.5,2.);
-vec3 light=vec3(1.,.95,.87)*key*1.45+rim*fill*.45+vec3(.2,.21,.24);
-float r=pow(1.-max(dot(n,v),0.),4.)*max(n.y*.6+.4,0.);
-vec3 h=normalize(normalize(vec3(.45,.6,.7))+v);
-c=mix(c*light+(rim*.5+.3)*r*.5+pow(max(dot(n,h),0.),24.)*.06, c, glow);
-if(gold>0.){ vec3 q=reflect(-v,n); float e=smoothstep(-.3,.9,q.y)*.75+pow(max(dot(q,normalize(vec3(.45,.6,.7))),0.),8.)*.8; c=c*1.5+vec3(1.,.62,.14)*e*.55; }
-gl_FragColor=vec4(c, blend>0.? t.a*fade : 1.);
+if(unlit>0.){ gl_FragColor=vec4(c, blend>0.? t.a*fade : 1.); }
+else {
+vec4 nt=hasBump>0.? texture2D(bump,vUv) : vec4(.5,.5,1.,hasBump<0.?1.:0.);
+vec3 m=nt.xyz*2.-1., n=normalize(vN), v=normalize(vV);
+if(hasBump>0.) n=normalize(m.x*normalize(vT+1e-5)+m.y*normalize(vB+1e-5)+m.z*n);
+if(!gl_FrontFacing) n=-n;
+float nv=clamp(dot(n,v),0.,1.), f=1.-nv, f2=f*f;
+float fr=f2>.5? mix(franges.y,franges.z,2.*f2-1.) : mix(franges.x,franges.y,2.*f2);
+vec4 et=hasExpo>0.? texture2D(expo,vUv) : vec4(0.,1.,1.,1.);
+float ex=pexp>0.? pexp : hasExpo>0.? 1.+149.*et.r : 5., sm=mix(nt.a,t.a,baseMask); if(invMask>0.) sm=1.-sm;
+vec3 r=reflect(-v,n), diff=ambient(n), sp=vec3(0.), rl=vec3(0.);
+vec3 L[3]; L[0]=normalize(vec3(.5,.62,.6)); L[1]=normalize(vec3(-.85,.12,.35)); L[2]=normalize(vec3(-.35,.5,-.8));
+vec3 C[3]; C[0]=vec3(.98,.90,.78); C[1]=vec3(.13,.17,.23); C[2]=vec3(.30,.33,.38);
+for(int i=0;i<3;i++){ float d=dot(n,L[i]), rlv=max(dot(r,L[i]),0.), s=clamp(d,0.,1.);
+diff+=ramp(d)*C[i]*(i==0?1.:.7); sp+=pow(rlv,ex)*s*C[i]; rl+=pow(rlv,rexp)*s*C[i]; }
+vec3 o=c*diff;
+if(phong>0.){ sp*=sm*pboost*fr;
+float rf=f2*f2*mix(1.,et.a,rmask);
+if(rim>0.){ sp=max(sp,rl*rf); }
+sp*=mix(ptint,c,albedo*et.g);
+if(rim>0.) sp+=ambient(-v)*rboost*rf*clamp(n.y,0.,1.);
+o+=sp; }
+if(hasEnv!=0.){ vec3 e=hasEnv>0.? textureCube(env,vec3(-r.z,-r.x,r.y)).rgb : studio(r)*.6;
+o+=e*etint*(eMask>1.5? t.a : eMask>.5? nt.a : eMask<-.5? 1.-t.a : 1.)*mix(1.,phong>0.?fr:f2*f2*f,eFres); }
+if(selfi>0.) o=mix(o,c*itint,hasIllum>0.? texture2D(illum,vUv).rgb : vec3(t.a*(1.-mask)));
+if(eye>0.) o*=.82;
+gl_FragColor=vec4(o, blend>0.? t.a*fade : 1.); }
 #include <colorspace_fragment>
 }`;
-const RIM = [new THREE.Color('#ffb59a'), new THREE.Color('#a9d2f2')];
+const NONE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); NONE.needsUpdate = true;
+const NOCUBE = new THREE.CubeTexture(Array.from({ length: 6 }, () => { const f = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); f.needsUpdate = true; return f; })); NOCUBE.needsUpdate = true;
 async function makeMaterial(name, dirs, eye, cap, paint, team) {
   const v = await findVMT(name, dirs);
   if (!v || v['$no_draw'] === '1') return null;
   const tex = (eye && v['$iris']) || v['$basetexture'];
   const on = k => Number(v[k]) > 0;
+  const num = (k, d) => { const n = parseFloat(v[k]); return Number.isFinite(n) ? n : d; };
+  const vec = (k, d) => { const c = v[k] && colour(v[k]); return new THREE.Vector3(...(c || (Array.isArray(d) ? d : [num(k, d), num(k, d), num(k, d)]))); };
   let map;
   try { map = await loadVTF((tex || 'vgui/white').toLowerCase().replace(/\\/g, '/'), cap); }
   catch (e) { if (!e.missing && !/unreadable|format/.test(e.message)) throw e; map = new THREE.DataTexture(new Uint8Array([150, 150, 150, 255]), 1, 1); map.needsUpdate = true; }
@@ -233,10 +276,29 @@ async function makeMaterial(name, dirs, eye, cap, paint, team) {
   const additive = on('$additive'), blend = on('$translucent') || additive;
   const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, transparent: blend, depthWrite: !blend,
     side: on('$nocull') ? THREE.DoubleSide : THREE.FrontSide, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    uniforms: { map: { value: map }, tint: { value: new THREE.Vector3(...tint) }, rim: { value: RIM[team] }, mask: { value: sub ? 1 : 0 }, over: { value: sub ? Number(v['$blendtintcoloroverbase']) || 0 : 0 },
-      cut: { value: on('$alphatest') ? Number(v['$alphatestreference']) || 0.5 : 0 }, glow: { value: on('$selfillum') && !sub ? 0.35 : /unlit/.test(v.shader) ? 1 : 0 },
-      fade: { value: Number(v['$alpha']) || 1 }, blend: { value: blend ? 1 : 0 }, gold: { value: /gold|australium|saxxy/i.test(name + ' ' + tex) && v['$envmap'] ? 1 : 0 } } });
-  mat.userData.paintable = tinted;
+    uniforms: Object.fromEntries(Object.entries({
+      map, tint: new THREE.Vector3(...tint), mask: sub ? 1 : 0, over: sub ? num('$blendtintcoloroverbase', 0) : 0,
+      cut: on('$alphatest') ? num('$alphatestreference', 0) || 0.5 : 0, fade: num('$alpha', 1), blend: blend ? 1 : 0, unlit: /unlit/.test(v.shader) ? 1 : 0,
+      bump: NONE, warp: NONE, expo: NONE, illum: NONE, env: NOCUBE, hasBump: v['$bumpmap'] ? 0 : -1, hasWarp: 0, hasExpo: 0, hasIllum: 0, hasEnv: 0,
+      phong: on('$phong') ? 1 : 0, pexp: num('$phongexponent', 0), pboost: num('$phongboost', 1), albedo: on('$phongalbedotint') ? 1 : 0,
+      ptint: vec('$phongtint', 1), franges: vec('$phongfresnelranges', [0, 0.5, 1]), baseMask: on('$basemapalphaphongmask') ? 1 : 0, invMask: on('$invertphongmask') ? 1 : 0,
+      rim: on('$rimlight') ? 1 : 0, rexp: num('$rimlightexponent', 4), rboost: num('$rimlightboost', 1), rmask: on('$rimmask') ? 1 : 0,
+      half_: on('$phong') || on('$halflambert') || eye ? 1 : 0, selfi: on('$selfillum') ? 1 : 0, itint: vec('$selfillumtint', 1), eye: eye ? 1 : 0,
+      etint: vec('$envmaptint', 1), eMask: on('$basealphaenvmapmask') ? -1 : on('$normalmapalphaenvmapmask') || on('$bumpmapalphaphongmask') ? 1 : 0, eFres: num('$envmapfresnel', 0),
+    }).map(([k, value]) => [k, { value }])) });
+  // Fine detail streams in afterwards, so the character shows up just as fast.
+  const u = mat.uniforms, add = (key, slot, flag, cap, sharp = true) => {
+    const p = v[key]; if (!p) return; const n = p.toLowerCase().replace(/\\/g, '/').replace(/\.vtf$/, '');
+    if (key === '$envmap' && n === 'env_cubemap') { u.hasEnv.value = -1; return; }
+    loadVTF(n, cap, sharp).then(x => { if (!!x.isCubeTexture !== (slot === 'env')) return; if (slot === 'warp') { x.wrapS = x.wrapT = THREE.ClampToEdgeWrapping; x.generateMipmaps = false; x.minFilter = THREE.LinearFilter; x.needsUpdate = true; } u[slot].value = x; u[flag].value = 1; }, () => {});
+  };
+  if (!u.unlit.value) {
+    const big = cap > 1e6;
+    add('$bumpmap', 'bump', 'hasBump', big ? 360000 : 180000); add('$lightwarptexture', 'warp', 'hasWarp', 200000);
+    add('$phongexponenttexture', 'expo', 'hasExpo', big ? 180000 : 90000); add('$envmap', 'env', 'hasEnv', 700000, false);
+    if (u.selfi.value) add('$selfillummask', 'illum', 'hasIllum', 90000);
+  }
+  mat.userData.vmt = v;
   return mat;
 }
 
