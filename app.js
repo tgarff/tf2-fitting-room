@@ -277,19 +277,8 @@ function splash(list) { // half the time one matching color, otherwise a differe
   const one = Math.random() < 0.5 ? Math.random() * PAINTS.length | 0 : null;
   for (const w of list) if (w && byId.get(w.id).p) w.p = one ?? (Math.random() * PAINTS.length | 0);
 }
-/* Random outfits are stricter than the game: never two items on the same part of the body. */
-const SPOT = {};
-for (const [spots, regions] of [['head eyes jaw ears', 'whole_head head_skin pyro_head_replacement demo_head_replacement'], ['head', 'hat sniper_headband heavy_hair engineer_hair'], ['eyes jaw', 'face'], ['eyes', 'glasses lenses demo_eyepatch'], ['jaw', 'beard soldier_cigar medic_pipe'],
-  ['body arms', 'shirt soldier_coat spy_coat sniper_vest zombie_body'], ['arms', 'sleeves arms arm_tattoos engineer_left_arm'], ['neck', 'necklace demoman_collar'], ['legs', 'pants scout_pants soldier_legs sniper_legs'], ['feet', 'feet'],
-  ['back', 'back medigun_backpack scout_backpack sniper_quiver pyro_wings engineer_wings scout_wings heavy_belt_back heavy_towel'], ['belt', 'belt_misc engineer_belt heavy_belt demo_belt heavy_hip medic_hip'],
-  ['pocket', 'engineer_pocket soldier_pocket sniper_pocket sniper_pocket_left heavy_pocket']]) for (const x of regions.split(' ')) SPOT[x] = spots.split(' ');
-const spotsOf = g => {
-  const set = new Set((g.q || g.e).flatMap(x => SPOT[x] || [x]));
-  // replacing the same built-in part (grenades, dog tags, backpack ...) overlaps too; most hats hide the default hat, so skip that
-  for (const s of g.st) for (const [k, v] of Object.entries(s.bg || {})) if (+v && !/^(hat|headphones|head)$/i.test(k)) set.add('part ' + k.toLowerCase());
-  return set;
-};
-const overlap = (a, b) => { const S = spotsOf(a); return clash(a, b) || [...spotsOf(b)].some(x => S.has(x)); };
+/* Random outfits follow the game's own conflict rules. g.q fills in items whose conflict info is missing or broken in the game files. */
+const overlap = (a, b) => clash({ e: a.q || a.e }, { e: b.q || b.e });
 function threeCosmetics() {
   const cos = pool('cosmetic'), got = [];
   for (let k = 0; k < 600 && got.length < 3; k++) { const g = any(cos); if (!got.some(x => x === g || overlap(x, g))) got.push(g); }
@@ -393,5 +382,5 @@ try {
     const hat = items.find(g => g.n === 'Team Captain'); if (hat) st.fits[1].on[3] = { id: hat.id, s: 0 };
   }
   if (location.hash.length > 1 && decode(location.hash)) history.replaceState(null, '', location.pathname);
-  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, roll, kindOf, overlap, spotsOf, get state() { return st; }, set(c) { st.cls = c; commit(); } };
+  commit(); paintList().then(L => { war = L; if (view) redraw(); }, () => {}); window.app = { viewer, random, roll, kindOf, overlap, get state() { return st; }, set(c) { st.cls = c; commit(); } };
 } catch (e) { console.error(e); toast("Couldn't load the item list.", 'Retry', () => location.reload()); }

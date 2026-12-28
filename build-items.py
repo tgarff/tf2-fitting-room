@@ -1,7 +1,7 @@
 """Trim loadout.tf's public item list to what this app needs. Usage: python3 build-items.py items_english.json > items.json"""
 import json,sys,re
 C=['scout','soldier','pyro','demoman','heavy','engineer','medic','sniper','spy']
-# Where an item with no equip region really sits, by its type (used only for random outfits)
+# Where an item with no equip region really sits, by its type (used only by the dice)
 SITS={'Antlers':'hat','Horns':'hat','Hat':'hat','Hair':'hat','Lantern':'hat','Aura of Incorruptibility':'hat','Headphones':'hat','Bird Head':'whole_head','Bear Head':'whole_head','Dog Head':'whole_head',
 'Dragon Head':'whole_head','Robotic Head':'whole_head','Arcade Machine':'whole_head','Mask':'whole_head','Glasses':'glasses','Goggles':'glasses','Eyes':'glasses','Facial Hair':'beard','Wound':'head_skin',
 'Cosmetic Armor':'shirt','Apparel':'pants','Holster':'belt_misc','Tool Belt':'belt_misc','Electronic Device':'shirt','Candy Cane':'hat','Speaker':'back','Ring':'scout_hands'}
